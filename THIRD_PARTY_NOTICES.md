@@ -103,6 +103,8 @@ available in the installed packages and upstream repositories.
 | `pixi.js` | 6.5.10 | MIT; Copyright (c) 2013-2017 Mathew Groves, Chad Engler | devDependency; bundled into locally built Live2D bundles (`vendor/live2d4.js`, `vendor/live2d2.js`) |
 | `pixi-live2d-display` | 0.4.0 | MIT; Copyright (c) 2020 Guan | devDependency; Live2D rendering. Its `cubism4` build additionally contains Live2D Cubism Components, which are **not** MIT; see Section 3 |
 | `ws` | 8.23.2 | MIT; Copyright (c) 2011 Einar Otto Stangvik; 2013 Arnout Kazemier and contributors; 2016 Luigi Pinca and contributors | runtime dependency of `bridge/server.mjs` |
+| `qrcode` | 1.5.4 | MIT; Copyright (c) 2012 Ryan Day | runtime dependency; QR code for LAN phone-camera pairing (`server.mjs`, `src/remote-camera.js`) |
+| `selfsigned` | 5.5.0 | MIT; Copyright (c) 2013 José F. Romaniello | runtime dependency; local self-signed HTTPS certificate for the LAN phone camera page |
 | `puppeteer-core` | 24.x | Apache-2.0; Copyright 2017 Google Inc. | devDependency for browser tests; no browser is bundled (tests use a locally installed Chrome/Edge) |
 | `esbuild` | 0.28.2 | MIT; Copyright (c) 2020 Evan Wallace | devDependency; local Live2D bundle build only |
 
@@ -117,12 +119,41 @@ MOS.
 - **pywebview** — BSD-3-Clause, Copyright (c) 2014-2017 Roman Sirokov.
   Installed separately with `python -m pip install pywebview`; not included
   in this repository. See `npm run setup:desktop`.
+- **Pillow** — HPND (Historical Permission Notice and Disclaimer); Copyright
+  (c) 1995-2011 by Secret Labs AB and contributors. Optional local Python
+  dependency used only by `scripts/pointer_overlay.py` to draw the system-wide
+  pointer ring overlay; installed with `npm run setup:desktop` (pywebview +
+  pillow), not included in this repository. If Pillow is absent, the overlay is
+  unavailable and in-app pointing still works.
 - **Microsoft Edge WebView2 Runtime** — a Windows system component provided by
   Microsoft. It is not bundled with MOS and is subject to Microsoft's own
   terms. No Microsoft code is stored in this repository.
 - The desktop shell uses Python, pywebview, and WebView2 to open the local
   server in a frameless window. The BSD-3-Clause text for pywebview is in
   Section 6.
+
+### 2.6 Original LAN / overlay code
+
+The following are original MOS code under the project MIT license (no
+third-party runtime is vendored):
+
+- `remote/` (phone pairing page, WebRTC offerer, camera preview, front/back
+  camera switching, Wake Lock) and `src/remote-camera.js` (PC pairing / WebRTC
+  answerer / reconnect state).
+- `scripts/pointer_overlay.py` (Win32 layered, click-through pointer-ring
+  overlay; uses Pillow, listed above).
+- `server.mjs` LAN pairing routes (`/remote-pair`, `/remote-info`,
+  `/remote-qr`, `/remote-ws`, HTTPS 4174) and its self-signed certificate
+  generation (via `selfsigned`; generated files go to `.certs/`, which is
+  gitignored and never distributed).
+
+Privacy: the phone camera uses WebRTC peer-to-peer on the local network (no
+cloud, STUN, or TURN); the pairing page is served over local self-signed HTTPS;
+signaling relays SDP/ICE only; video is not recorded or persisted by MOS. The
+pairing URL and QR encode a one-time token and a LAN address; treat them as
+short-lived local secrets and do not publish screenshots of live pairing
+details. Camera frames and microphone audio are processed locally; MediaPipe
+telemetry caveats are covered in Section 5.
 
 ## 3. Live2D materials — NOT included in this repository, NOT MIT
 

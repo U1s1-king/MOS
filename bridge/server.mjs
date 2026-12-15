@@ -107,12 +107,75 @@ function sendMouseCommand(command) {
   }
 }
 
+// ---------- 全局指向环（屏幕悬浮层）：转发页面状态给 scripts/pointer_overlay.py ----------
+const overlayPort = Number(process.env.MOS_OVERLAY_PORT || 8769);
+const overlayUdp = dgram.createSocket('udp4');
+overlayUdp.on('error', (err) => console.warn('[bridge] overlay UDP error:', err.message));
+let overlayProc = null;
+let overlayNextSpawnAt = 0;
+let overlayWarned = false;
+
+function overlayPython() {
+  return process.env.MOS_PYTHON || process.env.PYTHON || 'python';
+}
+
+function ensureOverlayProc() {
+  if (overlayProc && overlayProc.exitCode == null) return overlayProc;
+  if (!isWin) return null;
+  const now = Date.now();
+  if (now < overlayNextSpawnAt) return null;
+  overlayNextSpawnAt = now + 3000;
+  try {
+    overlayProc = spawn(overlayPython(), [
+      path.join(__dirname, '..', 'scripts', 'pointer_overlay.py'),
+      '--port', String(overlayPort),
+    ], {
+      cwd: path.join(__dirname, '..'),
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    overlayProc.on('error', () => {
+      if (!overlayWarned) {
+        overlayWarned = true;
+        console.warn('[bridge] 全局指向环启动失败（需要 Python + Pillow）；应用内指向仍可用');
+      }
+      overlayProc = null;
+    });
+    overlayProc.on('exit', () => { overlayProc = null; });
+  } catch {
+    overlayProc = null;
+    return null;
+  }
+  return overlayProc;
+}
+
+function forwardOverlay(msg) {
+  if (!msg || msg.type !== 'overlay' || msg.dryRun || !isWin) return;
+  try {
+    if (msg.visible === true || msg.action === 'state') ensureOverlayProc();
+    overlayUdp.send(JSON.stringify(msg), overlayPort, '127.0.0.1', () => {});
+  } catch {}
+}
+
+function hideOverlay() {
+  try { overlayUdp.send(JSON.stringify({ type: 'overlay', action: 'hide' }), overlayPort, '127.0.0.1', () => {}); } catch {}
+}
+
+function stopOverlay() {
+  hideOverlay();
+  try {
+    if (overlayProc && overlayProc.exitCode == null) overlayProc.kill();
+  } catch {}
+  overlayProc = null;
+}
+
 process.on('exit', () => {
   try {
     if (mouseDownHeld && mouseProc && mouseProc.stdin) mouseProc.stdin.write('up\n');
     if (mouseProc && mouseProc.stdin) mouseProc.stdin.end('quit\n');
     if (mouseProc) mouseProc.kill();
   } catch {}
+  stopOverlay();
 });
 
 const udp = dgram.createSocket('udp4');
@@ -246,12 +309,17 @@ wss.on('connection', (ws, req) => {
         console.log('[bridge] 已开始转发 VMC/OSC，首包', list.length, '条：', list[0] && list[0].address);
       }
       sendOsc(list);
+    } else if (msg.type === 'overlay') {
+      forwardOverlay(msg);
     } else if (msg.type === 'ping') {
       ws.send(JSON.stringify({ type: 'pong' }));
     }
   });
   ws.on('error', () => {});
-  ws.on('close', () => console.log('[bridge] client disconnected'));
+  ws.on('close', () => {
+    console.log('[bridge] client disconnected');
+    hideOverlay();
+  });
 });
 
 wss.on('error', (err) => {

@@ -41,8 +41,8 @@ const afterRequest = await page.evaluate(() => ({
 }));
 assert.ok(afterRequest.options.length >= 2, '授权后应列出至少一个摄像头');
 assert.ok(afterRequest.status.includes('摄像头'));
-const deviceOption = afterRequest.options.find((o) => o.value);
-assert.ok(deviceOption, '应有一个可选摄像头设备');
+const deviceOption = afterRequest.options.find((o) => o.value && o.value !== '__remote__');
+assert.ok(deviceOption, '应有一个可选的本地摄像头设备');
 
 // 选择摄像头并开启捕捉：使用选中的 deviceId，并持久化
 await page.select('#onboardCameraSelect', deviceOption.value);

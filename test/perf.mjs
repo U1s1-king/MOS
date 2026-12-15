@@ -5,6 +5,7 @@ const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applic
 const BASE = 'http://127.0.0.1:4173';
 const FACE = path.resolve('test/assets/face1.y4m');
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+fs.mkdirSync('test/shots', { recursive: true });
 
 function listFiles(dir, baseDir = dir, out = []) {
   for (const name of fs.readdirSync(dir)) {

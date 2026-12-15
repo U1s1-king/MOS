@@ -1,7 +1,9 @@
+import fs from 'node:fs';
 import puppeteer from 'puppeteer-core';
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const BASE = 'http://127.0.0.1:4173';
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+fs.mkdirSync('test/shots', { recursive: true });
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true,
   args: ['--no-sandbox','--autoplay-policy=no-user-gesture-required','--use-angle=swiftshader','--enable-unsafe-swiftshader'],
   defaultViewport: { width: 1600, height: 1000 } });

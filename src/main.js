@@ -4,6 +4,7 @@ import { PAGES, LIVE2D_PAGE, PARTICLES_PAGE } from './pages.js';
 import { FEATURE_ORDER, FEATURE_SERVICES, featureMeta, IDLE_MODE } from './services/feature-services.js';
 import { createVisionService } from './services/vision-service.js';
 import { GESTURE_PRESET_ORDER, GESTURE_PRESETS } from './services/gesture-presets.js';
+import { REMOTE_CAMERA_ID, REMOTE_CAMERA_LABEL, REMOTE_CAMERA_STATES, createRemoteCamera } from './remote-camera.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -99,6 +100,10 @@ const state = {
   })(),
   mouseClickGesture: mouseGestureConfig.click,
   obs: params.get('obs') === '1',
+  // 全局指向环：屏幕级悬浮圆环（需本地桥 + Python 悬浮窗）；默认开启
+  globalRing: params.get('ring') === '0' ? false : (() => {
+    try { return localStorage.getItem('mocap.globalRing') !== '0'; } catch { return true; }
+  })(),
   cameraId: (() => {
     try { return localStorage.getItem('mocap.cameraId') || ''; } catch { return ''; }
   })(),
@@ -176,6 +181,24 @@ const systemMouse = {
   pressAt: 0, pressX: 0, pressY: 0, moved: 0, dragging: false,
   lastTapAt: 0, lastTapX: 0, lastTapY: 0, tapValid: false,
   tips: new Map(),
+};
+// 全局指向环：屏幕级悬浮层（scripts/pointer_overlay.py），由 bridge 转发 UDP 状态
+const ringOverlay = {
+  visible: false, pressed: false, hover: false, moving: false,
+  style: 'pointer', clickSeq: 0, lastSentAt: 0, lastMoveAt: 0, sentVisible: false, log: [],
+};
+// 指向预设的系统级模式：有本地桥且开启全局指向环时，驱动系统鼠标 + 全局圆环；
+// 无桥 / 关闭圆环时回退到应用内双光标（原行为，也用于无桥环境的测试）。
+const pointerGlobal = {
+  active: false, x: 0.5, y: 0.5, hasPos: false, handKey: '', tips: new Map(),
+  buttonHeld: false, rawHeld: false, rawSince: 0, pressAt: 0, pressX: 0, pressY: 0, moved: 0,
+  lastMoveAt: 0, lastClickAt: 0, lastPointAt: 0, target: null, hover: null,
+  dwellStart: 0, dwellArmed: true, pinchArmed: true, warned: false,
+};
+// 手机无线摄像头（局域网）：配对弹窗 + WebRTC 会话
+const remoteUI = {
+  instance: null, pairing: null, state: REMOTE_CAMERA_STATES.IDLE, error: '',
+  modalOpen: false, hideTimer: 0,
 };
 
 let renderFps = 60;
@@ -320,6 +343,12 @@ function buildUI() {
     state.mirror = mirror.checked;
     video.classList.toggle('unmirrored', !state.mirror);
   });
+  const ringToggle = $('globalRingToggle');
+  if (ringToggle) {
+    ringToggle.checked = state.globalRing;
+    ringToggle.addEventListener('change', () => setGlobalRing(ringToggle.checked));
+  }
+  syncGlobalRingUI();
   video.classList.toggle('unmirrored', !state.mirror);
   // OBS 透明 / 本地桥 / VMC
   const obs = $('obsToggle');
@@ -418,11 +447,15 @@ function setGesturePreset(id) {
   lastAppSwitch = 0;
   lastTabSwitch = 0;
   hidePointerInteraction();
+  resetPointerGlobalState();
+  pointerGlobal.active = false;
+  overlayHide();
   resetSystemMouse();
   syncGesturePresetUI();
   setStatus(`预设手势：${GESTURE_PRESETS[id].title}`);
   // 系统鼠标预设：提前拉起 PowerShell 鼠标助手，避免第一次移动时等启动
   if (id === 'mouse' && bridge.connected) bridgeSendMouse({ action: 'warm' });
+  syncGlobalRingUI();
 }
 
 function syncModeUI() {
@@ -669,6 +702,11 @@ function setCameraStatus(text, isError = false) {
 }
 
 function currentCameraLabel() {
+  if (remoteIsSelected()) {
+    if (state.camera) return '手机无线摄像头（局域网）';
+    if (remoteUI.state === REMOTE_CAMERA_STATES.WAITING || remoteUI.state === REMOTE_CAMERA_STATES.CONNECTING) return '手机无线摄像头（等待配对）';
+    return '手机无线摄像头（局域网）';
+  }
   const cam = state.cameraId ? state.cameraDevices.find((d) => d.deviceId === state.cameraId) : null;
   if (cam) return cam.label || '已选择摄像头';
   if (state.camera) {
@@ -691,21 +729,32 @@ function updateCameraChip() {
   if (text) text.textContent = label;
   if (chip) chip.title = state.camera ? `当前摄像头：${label}（点击选择 / 切换）` : '选择摄像头 / 请求摄像头权限';
   if (dot) {
+    const remoteIssue = remoteIsSelected() && (remoteUI.state === REMOTE_CAMERA_STATES.ERROR || remoteUI.state === REMOTE_CAMERA_STATES.DISCONNECTED);
     dot.className = 'camera-chip-dot'
-      + (state.camera ? ' on' : (state.cameraPermission === 'denied' || state.cameraPermission === 'error') ? ' error' : '');
+      + (state.camera ? ' on' : (state.cameraPermission === 'denied' || state.cameraPermission === 'error' || remoteIssue) ? ' error' : '');
   }
   if (hint) {
-    hint.textContent = state.camera ? '已连接'
-      : state.cameraPermission === 'denied' || state.cameraPermission === 'error' ? '未授权'
-        : state.cameraDevices.length ? `${state.cameraDevices.length} 个` : '未授权';
+    if (remoteIsSelected()) {
+      hint.textContent = state.camera ? '已连接'
+        : remoteUI.state === REMOTE_CAMERA_STATES.ERROR || remoteUI.state === REMOTE_CAMERA_STATES.DISCONNECTED ? '配对失败'
+          : remoteUI.state === REMOTE_CAMERA_STATES.WAITING || remoteUI.state === REMOTE_CAMERA_STATES.CONNECTING ? '扫码配对'
+            : '局域网';
+    } else {
+      hint.textContent = state.camera ? '已连接'
+        : state.cameraPermission === 'denied' || state.cameraPermission === 'error' ? '未授权'
+          : state.cameraDevices.length ? `${state.cameraDevices.length} 个` : '未授权';
+    }
   }
 }
 
 function syncCameraSelects() {
   const cams = state.cameraDevices || [];
-  const options = [{ value: '', label: '默认摄像头' + (cams.length ? '' : '（未检测）') }];
+  const options = [
+    { value: '', label: '默认摄像头' + (cams.length ? '' : '（未检测）') },
+    { value: REMOTE_CAMERA_ID, label: REMOTE_CAMERA_LABEL },
+  ];
   cams.forEach((d, i) => options.push({ value: d.deviceId, label: d.label || `摄像头 ${i + 1}` }));
-  if (state.cameraId && !cams.some((d) => d.deviceId === state.cameraId)) {
+  if (state.cameraId && state.cameraId !== REMOTE_CAMERA_ID && !cams.some((d) => d.deviceId === state.cameraId)) {
     options.push({ value: state.cameraId, label: '已保存的摄像头（当前不可用）' });
   }
   for (const id of ['cameraSelect', 'onboardCameraSelect']) {
@@ -720,6 +769,11 @@ function syncCameraSelects() {
     }
     sel.value = options.some((o) => o.value === state.cameraId) ? state.cameraId : '';
   }
+  const isRemote = remoteIsSelected();
+  const cameraRefresh = $('cameraRefresh');
+  if (cameraRefresh) cameraRefresh.textContent = isRemote ? '显示配对二维码' : '请求 / 刷新';
+  const onboardRefresh = $('onboardCameraRefresh');
+  if (onboardRefresh) onboardRefresh.textContent = isRemote ? '显示配对二维码' : '请求并检测摄像头';
   updateCameraChip();
 }
 
@@ -751,6 +805,19 @@ async function refreshCameraDevices(announce = false) {
 }
 
 async function requestCameraPermission() {
+  if (remoteIsSelected()) {
+    if (state.camera && remoteUI.state === REMOTE_CAMERA_STATES.CONNECTED) {
+      showRemoteModal();
+      setCameraStatus('手机无线摄像头已连接');
+      return true;
+    }
+    try {
+      await beginRemotePairing(true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     setCameraStatus('当前环境不支持摄像头（需要 localhost / HTTPS）', true);
     return false;
@@ -785,6 +852,9 @@ function cameraBaseVideo() {
 }
 
 async function openCameraStream() {
+  if (remoteIsSelected()) {
+    throw new Error('手机无线摄像头通过二维码配对连接，请使用配对弹窗');
+  }
   if (state.cameraId) {
     try {
       return await navigator.mediaDevices.getUserMedia({
@@ -804,6 +874,10 @@ async function openCameraStream() {
 }
 
 function rememberActiveCamera() {
+  if (remoteIsSelected()) {
+    void refreshCameraDevices();
+    return;
+  }
   const track = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
   const id = track && track.getSettings ? track.getSettings().deviceId : '';
   if (id && id !== state.cameraId) {
@@ -813,9 +887,342 @@ function rememberActiveCamera() {
   void refreshCameraDevices();
 }
 
+/* ============================================================
+ *  手机无线摄像头（局域网）：WebRTC 配对 + 二维码弹窗
+ * ============================================================ */
+function remoteIsSelected() {
+  return state.cameraId === REMOTE_CAMERA_ID;
+}
+
+function remoteInstance() {
+  if (!remoteUI.instance) {
+    remoteUI.instance = createRemoteCamera({
+      onState: onRemoteState,
+      onError: onRemoteError,
+    });
+  }
+  return remoteUI.instance;
+}
+
+function showRemoteModal() {
+  const modal = $('remoteModal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  remoteUI.modalOpen = true;
+  renderRemoteModal();
+}
+
+function hideRemoteModal() {
+  const modal = $('remoteModal');
+  if (modal) modal.classList.add('hidden');
+  remoteUI.modalOpen = false;
+}
+
+function renderRemoteModal() {
+  const modal = $('remoteModal');
+  if (!modal) return;
+  const pairing = remoteUI.pairing;
+  const st = remoteUI.state;
+  const qr = $('remoteQr');
+  const wrap = qr ? qr.closest('.remote-qr-wrap') : null;
+  const placeholder = $('remoteQrPlaceholder');
+  const statusEl = $('remoteStatus');
+  const dot = $('remoteDot');
+  const hint = $('remoteHint');
+  const urlInput = $('remoteUrl');
+  const copyBtn = $('remoteCopy');
+  const retry = $('remoteRetry');
+  if (pairing) {
+    if (urlInput && urlInput.value !== pairing.url) urlInput.value = pairing.url;
+    if (qr && pairing.qrDataUrl && qr.getAttribute('src') !== pairing.qrDataUrl) qr.src = pairing.qrDataUrl;
+    if (copyBtn) copyBtn.disabled = !pairing.url;
+  } else {
+    if (qr) qr.removeAttribute('src');
+    if (urlInput) urlInput.value = '';
+    if (copyBtn) copyBtn.disabled = true;
+  }
+  if (wrap) {
+    wrap.classList.toggle('is-loading', !pairing || !pairing.qrDataUrl);
+    wrap.classList.toggle('is-connected', st === REMOTE_CAMERA_STATES.CONNECTED);
+  }
+  let text = '正在准备配对…';
+  let dotCls = '';
+  let hintText = (pairing && pairing.hints && pairing.hints.firewall) || '若手机打不开页面：检查 Windows 防火墙是否允许 Node.js 访问专用网络，或确认当前 Wi-Fi 未开启“AP 隔离”。';
+  let hintCls = '';
+  if (st === REMOTE_CAMERA_STATES.WAITING) {
+    text = '等待手机扫码连接…';
+    dotCls = 'waiting';
+    const cert = pairing && pairing.hints && pairing.hints.cert;
+    const firewall = pairing && pairing.hints && pairing.hints.firewall;
+    hintText = [cert, firewall].filter(Boolean).join(' ') || hintText;
+  } else if (st === REMOTE_CAMERA_STATES.CONNECTING) {
+    text = '手机已扫码，正在建立视频连接…';
+    dotCls = 'waiting';
+    hintText = (pairing && pairing.hints && pairing.hints.privacy) || 'WebRTC 点对点直连，画面不经过云端。';
+  } else if (st === REMOTE_CAMERA_STATES.CONNECTED) {
+    text = '已连接：手机画面正在传输';
+    dotCls = 'connected';
+    hintCls = 'ok';
+    hintText = '已连接。可以关闭此窗口，然后开始手势 / 面部捕捉；手机端切到后台或锁屏可能会中断画面。';
+  } else if (st === REMOTE_CAMERA_STATES.DISCONNECTED) {
+    text = '手机连接已断开，等待重连…';
+    dotCls = 'error';
+    hintCls = 'error';
+    hintText = '检查手机页面是否仍在前台、手机与电脑 Wi-Fi 是否正常；如无法恢复，点“重新生成二维码”。';
+  } else if (st === REMOTE_CAMERA_STATES.ERROR) {
+    text = remoteUI.error || '手机摄像头配对失败';
+    dotCls = 'error';
+    hintCls = 'error';
+    hintText = remoteUI.error || hintText;
+  } else if (st === REMOTE_CAMERA_STATES.CLOSED) {
+    text = '配对已关闭';
+  }
+  if (statusEl) statusEl.textContent = text;
+  if (dot) dot.className = 'remote-dot' + (dotCls ? ' ' + dotCls : '');
+  if (hint) {
+    hint.textContent = hintText;
+    hint.className = 'remote-hint' + (hintCls ? ' ' + hintCls : '');
+  }
+  if (placeholder) {
+    placeholder.textContent = st === REMOTE_CAMERA_STATES.WAITING ? '等待手机扫码…'
+      : st === REMOTE_CAMERA_STATES.ERROR ? '二维码不可用'
+        : st === REMOTE_CAMERA_STATES.CONNECTED ? '已连接' : '正在生成二维码…';
+  }
+  if (retry) retry.disabled = st === REMOTE_CAMERA_STATES.CONNECTING;
+}
+
+function onRemoteState(nextState, detail) {
+  remoteUI.state = nextState;
+  if (detail && detail.pairing) remoteUI.pairing = detail.pairing;
+  clearTimeout(remoteUI.hideTimer);
+  if (nextState === REMOTE_CAMERA_STATES.WAITING) {
+    remoteUI.error = '';
+    setCameraStatus('手机无线摄像头：等待手机扫码连接');
+  } else if (nextState === REMOTE_CAMERA_STATES.CONNECTING) {
+    setCameraStatus('手机已扫码，正在建立视频连接…');
+  } else if (nextState === REMOTE_CAMERA_STATES.CONNECTED) {
+    remoteUI.error = '';
+    setCameraStatus('手机无线摄像头已连接');
+    if (remoteIsSelected()) {
+      remoteUI.hideTimer = setTimeout(() => {
+        if (remoteUI.state === REMOTE_CAMERA_STATES.CONNECTED) hideRemoteModal();
+      }, state.camera ? 320 : 900);
+    }
+  } else if (nextState === REMOTE_CAMERA_STATES.DISCONNECTED) {
+    setCameraStatus('手机摄像头连接断开，等待重连…', true);
+  } else if (nextState === REMOTE_CAMERA_STATES.CLOSED) {
+    hideRemoteModal();
+  }
+  if (remoteUI.modalOpen) renderRemoteModal();
+  updateCameraChip();
+}
+
+function onRemoteError(err) {
+  const message = (err && err.message) || '手机摄像头连接失败';
+  remoteUI.error = message;
+  remoteUI.state = REMOTE_CAMERA_STATES.ERROR;
+  clearTimeout(remoteUI.hideTimer);
+  if (state.camera && remoteIsSelected()) {
+    // 已连接后断开 / 错误：停止当前捕捉，保留错误弹窗供重试
+    stopCapture(false);
+    remoteUI.error = message;
+    remoteUI.state = REMOTE_CAMERA_STATES.ERROR;
+  }
+  showRemoteModal();
+  renderRemoteModal();
+  setCameraStatus(message, true);
+  setStatus(message, 'error');
+}
+
+async function beginRemotePairing(force = false) {
+  const inst = remoteInstance();
+  const live = [REMOTE_CAMERA_STATES.WAITING, REMOTE_CAMERA_STATES.CONNECTING, REMOTE_CAMERA_STATES.CONNECTED].includes(inst.state);
+  if (!force && live && remoteUI.pairing) {
+    showRemoteModal();
+    return remoteUI.pairing;
+  }
+  clearTimeout(remoteUI.hideTimer);
+  remoteUI.error = '';
+  remoteUI.pairing = null;
+  remoteUI.state = REMOTE_CAMERA_STATES.WAITING;
+  showRemoteModal();
+  setCameraStatus('手机无线摄像头：正在生成配对二维码…');
+  try {
+    const pairing = await inst.startPairing();
+    remoteUI.pairing = pairing;
+    remoteUI.state = inst.state;
+    if (remoteUI.modalOpen) renderRemoteModal();
+    if (remoteUI.state === REMOTE_CAMERA_STATES.WAITING) setCameraStatus('手机无线摄像头：等待手机扫码连接');
+    return pairing;
+  } catch (err) {
+    if (err && err.code === 'cancelled') return null;
+    remoteUI.error = (err && err.message) || '无法生成配对二维码';
+    remoteUI.state = REMOTE_CAMERA_STATES.ERROR;
+    showRemoteModal();
+    setCameraStatus(remoteUI.error, true);
+    throw err;
+  }
+}
+
+async function waitRemoteStream(timeoutMs = 120000) {
+  const inst = remoteInstance();
+  const live = [REMOTE_CAMERA_STATES.WAITING, REMOTE_CAMERA_STATES.CONNECTING, REMOTE_CAMERA_STATES.CONNECTED].includes(inst.state);
+  if (!live || !remoteUI.pairing) await beginRemotePairing();
+  showRemoteModal();
+  return inst.waitForStream(timeoutMs);
+}
+
+function stopRemoteSession() {
+  clearTimeout(remoteUI.hideTimer);
+  if (remoteUI.instance) {
+    try { remoteUI.instance.stop(); } catch {}
+  }
+  remoteUI.pairing = null;
+  remoteUI.error = '';
+  remoteUI.state = REMOTE_CAMERA_STATES.IDLE;
+  hideRemoteModal();
+  updateCameraChip();
+}
+
+function cancelRemotePairing() {
+  const wasCapturing = state.camera && remoteIsSelected();
+  stopRemoteSession();
+  if (wasCapturing) stopCapture(false);
+  if (remoteIsSelected()) {
+    state.cameraId = '';
+    saveCameraId();
+    syncCameraSelects();
+  }
+  setCameraStatus('已取消手机无线摄像头配对');
+  setStatus('已取消手机摄像头配对');
+  updateCameraChip();
+}
+
+async function retryRemotePairing() {
+  if (state.camera && remoteIsSelected()) stopCapture(false);
+  remoteUI.error = '';
+  try {
+    await beginRemotePairing(true);
+  } catch {}
+}
+
+async function copyRemoteUrl() {
+  const input = $('remoteUrl');
+  const url = (input && input.value) || (remoteUI.pairing && remoteUI.pairing.url) || '';
+  if (!url) return;
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(url);
+    ok = true;
+  } catch {
+    try {
+      input.focus();
+      input.select();
+      ok = document.execCommand('copy');
+    } catch {}
+  }
+  const btn = $('remoteCopy');
+  if (btn) {
+    const old = btn.textContent;
+    btn.textContent = ok ? '已复制' : '请手动复制';
+    setTimeout(() => { btn.textContent = old; }, 1400);
+  }
+}
+
+function initRemoteUI() {
+  const close = $('remoteClose');
+  if (close) close.addEventListener('click', () => hideRemoteModal());
+  const retry = $('remoteRetry');
+  if (retry) retry.addEventListener('click', () => { void retryRemotePairing(); });
+  const cancel = $('remoteCancel');
+  if (cancel) cancel.addEventListener('click', cancelRemotePairing);
+  const copy = $('remoteCopy');
+  if (copy) copy.addEventListener('click', () => { void copyRemoteUrl(); });
+  const url = $('remoteUrl');
+  if (url) url.addEventListener('focus', () => url.select());
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && remoteUI.modalOpen) {
+      hideRemoteModal();
+      event.stopPropagation();
+    }
+  });
+  renderRemoteModal();
+}
+
 async function applyCameraSelection(deviceId) {
   const target = deviceId || '';
   const prevId = state.cameraId;
+  const wasRemote = prevId === REMOTE_CAMERA_ID;
+  const nowRemote = target === REMOTE_CAMERA_ID;
+  if (nowRemote) {
+    state.cameraId = REMOTE_CAMERA_ID;
+    saveCameraId();
+    syncCameraSelects();
+    if (!state.camera) {
+      setCameraStatus('手机无线摄像头：扫描二维码连接手机');
+      try { await beginRemotePairing(true); } catch {}
+      return;
+    }
+    setCameraStatus('正在切换到手机无线摄像头…');
+    const prev = stream;
+    if (prev) {
+      try { prev.getTracks().forEach((t) => t.stop()); } catch {}
+      stream = null;
+    }
+    try {
+      const next = await waitRemoteStream();
+      stream = next;
+      video.srcObject = next;
+      await video.play();
+      state.camera = true;
+      state.cameraPermission = 'granted';
+      restartTrackPump();
+      hideRemoteModal();
+      setCameraStatus('已切换到手机无线摄像头');
+      setStatus(`手机摄像头已连接 · ${MODE_LABEL[state.mode] || '捕捉中'}`);
+      updateCameraChip();
+    } catch (err) {
+      if (err && err.code === 'cancelled') {
+        setCameraStatus('已取消手机无线摄像头切换');
+        return;
+      }
+      remoteUI.error = (err && err.message) || '手机摄像头连接失败';
+      remoteUI.state = REMOTE_CAMERA_STATES.ERROR;
+      setCameraStatus(remoteUI.error, true);
+      // 优先恢复原摄像头；原摄像头本来就是手机时无法恢复
+      state.cameraId = prevId;
+      saveCameraId();
+      syncCameraSelects();
+      if (prevId !== REMOTE_CAMERA_ID) {
+        try {
+          const back = await openCameraStream();
+          stream = back;
+          video.srcObject = back;
+          await video.play();
+          state.camera = true;
+          restartTrackPump();
+          setCameraStatus('切换失败，已恢复原摄像头：' + cameraErrorText(err), true);
+          hideRemoteModal();
+          return;
+        } catch {}
+      }
+      state.camera = false;
+      stream = null;
+      stopTrackPump();
+      showRemoteModal();
+      setCameraStatus(remoteUI.error, true);
+    }
+    return;
+  }
+  // 切回本地摄像头
+  if (wasRemote) {
+    if (remoteUI.instance) { try { remoteUI.instance.stop(); } catch {} }
+    remoteUI.pairing = null;
+    remoteUI.error = '';
+    remoteUI.state = REMOTE_CAMERA_STATES.IDLE;
+    clearTimeout(remoteUI.hideTimer);
+    hideRemoteModal();
+  }
   state.cameraId = target;
   saveCameraId();
   syncCameraSelects();
@@ -837,32 +1244,35 @@ async function applyCameraSelection(deviceId) {
     state.camera = true;
     state.cameraPermission = 'granted';
     rememberActiveCamera();
-  restartTrackPump();
-  setCameraStatus('摄像头已切换');
+    restartTrackPump();
+    setCameraStatus('摄像头已切换');
   } catch (err) {
     // 切新摄像头失败时尝试恢复旧设备，避免黑屏
     state.cameraId = prevId;
     saveCameraId();
     syncCameraSelects();
-    try {
-      const back = await openCameraStream();
-      stream = back;
-      video.srcObject = back;
-      await video.play();
-      state.camera = true;
-      restartTrackPump();
-      setCameraStatus('切换失败，已恢复原摄像头：' + cameraErrorText(err), true);
-    } catch {
-      state.camera = false;
-      stream = null;
-      stopTrackPump();
-      setCameraStatus(cameraErrorText(err), true);
-      setStatus('摄像头切换失败：请重新请求摄像头权限', 'error');
+    if (prevId !== REMOTE_CAMERA_ID) {
+      try {
+        const back = await openCameraStream();
+        stream = back;
+        video.srcObject = back;
+        await video.play();
+        state.camera = true;
+        restartTrackPump();
+        setCameraStatus('切换失败，已恢复原摄像头：' + cameraErrorText(err), true);
+        return;
+      } catch {}
     }
+    state.camera = false;
+    stream = null;
+    stopTrackPump();
+    setCameraStatus(cameraErrorText(err), true);
+    setStatus('摄像头切换失败：请重新请求摄像头权限', 'error');
   }
 }
 
 function initCameraUI() {
+  initRemoteUI();
   for (const id of ['cameraSelect', 'onboardCameraSelect']) {
     const sel = $(id);
     if (sel) sel.addEventListener('change', () => { void applyCameraSelection(sel.value); });
@@ -877,6 +1287,15 @@ function initCameraUI() {
     if (panel && panel.classList.contains('hidden')) panel.classList.remove('hidden');
     const block = $('cameraBlock');
     if (block && block.scrollIntoView) block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (remoteIsSelected()) {
+      if (remoteUI.modalOpen) return;
+      if (remoteUI.state === REMOTE_CAMERA_STATES.ERROR || remoteUI.state === REMOTE_CAMERA_STATES.IDLE || !remoteUI.pairing) {
+        void beginRemotePairing().catch(() => {});
+      } else {
+        showRemoteModal();
+      }
+      return;
+    }
     if (!state.camera && state.cameraDevices.length === 0) void requestCameraPermission();
   });
   if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
@@ -949,7 +1368,8 @@ async function startCamera(targetMode = 'hand') {
     stopCapture(false);
     return;
   }
-  if (!navigator.mediaDevices?.getUserMedia) {
+  const useRemote = remoteIsSelected();
+  if (!useRemote && !navigator.mediaDevices?.getUserMedia) {
     throw new Error('当前环境不支持摄像头（需要 https 或 localhost）');
   }
   if (state.camera) { await activateMode(targetMode); return; }
@@ -958,6 +1378,37 @@ async function startCamera(targetMode = 'hand') {
   setCameraStatus('正在连接摄像头…');
   // 冷启动优化：等待摄像头权限的同时开始加载所选功能的模型 / wasm
   const featureWarm = targetMode === IDLE_MODE ? null : loadFeature(targetMode);
+  if (useRemote) {
+    try {
+      stream = await waitRemoteStream(120000);
+      video.srcObject = stream;
+      await video.play();
+      state.camera = true;
+      state.cameraPermission = 'granted';
+      setupWorkCanvas();
+      hideOnboard();
+      hideRemoteModal();
+      updateCameraChip();
+      setCameraStatus('手机无线摄像头已连接');
+      if (featureWarm) await featureWarm.catch(() => {});
+      await activateMode(targetMode);
+    } catch (err) {
+      if (err && err.code === 'cancelled') {
+        setCameraStatus('已取消手机无线摄像头连接');
+        setStatus('已取消手机摄像头连接');
+        return;
+      }
+      const message = (err && err.message) || '手机摄像头连接失败';
+      remoteUI.error = message;
+      remoteUI.state = REMOTE_CAMERA_STATES.ERROR;
+      setCameraStatus(message, true);
+      setStatus(message, 'error');
+      setOnboardStatus('手机摄像头没有连接成功：请查看配对窗口中的提示后重试。', true);
+      showRemoteModal();
+      renderRemoteModal();
+    }
+    return;
+  }
   try {
     stream = await openCameraStream();
   } catch (err) {
@@ -1155,6 +1606,7 @@ function fallbackToIdle() {
 
 function stopCamera() {
   stopTrackPump();
+  stopRemoteSession();
   if (stream) {
     try { stream.getTracks().forEach((t) => t.stop()); } catch {}
     stream = null;
@@ -1179,6 +1631,9 @@ function stopCapture(hide = true) {
   fingerHist.clear();
   palmHist.clear();
   hidePointerInteraction();
+  resetPointerGlobalState();
+  pointerGlobal.active = false;
+  overlayHide();
   resetSystemMouse();
   syncModeUI();
   syncVideoClass();
@@ -1759,6 +2214,11 @@ function clickPointerTarget(target, now, slot) {
 // 支持两只手同时指向（两个独立光标）；N 只手按进入顺序分配，手离开 / 松开后自动回收。
 // 该预设下不执行滑动翻页 / 头部翻页，避免和点击冲突。
 function updatePointerInteraction(now) {
+  if (pointerGlobal.active) {
+    resetPointerGlobalState();
+    pointerGlobal.active = false;
+    overlayHide();
+  }
   if (!pointerSlots.length) return;
   const byKey = new Map();
   for (const h of activeHands) byKey.set(String(h.key), h);
@@ -1839,6 +2299,334 @@ function mouseBridgeWarn() {
   setStatus('系统鼠标需要本地桥连接：确认 npm start / npm run global 已拉起本地桥', 'error');
 }
 
+/* ============================================================
+ *  全局指向环（屏幕悬浮层） + 系统级指向
+ * ============================================================ */
+function overlayTesting() {
+  return params.get('overlay') === '1';
+}
+
+// 是否允许把圆环状态发给 bridge（真正显示悬浮窗）；自动化测试里默认不发，避免在测试机桌面弹窗
+function overlayWire() {
+  if (!state.globalRing || !bridge.connected) return false;
+  if (navigator.webdriver || params.get('bridgeDry') === '1') return overlayTesting();
+  return true;
+}
+
+// 「指向」预设是否走系统级：有本地桥 + 开启全局指向环；无桥 / 关闭时回退应用内双光标
+function pointerGlobalMode() {
+  if (!state.globalRing || !bridge.connected) return false;
+  if (navigator.webdriver || params.get('bridgeDry') === '1') return overlayTesting() || params.get('pointerGlobal') === '1';
+  return true;
+}
+
+function overlayShouldShow() {
+  if (!overlayWire() || state.obs) return false;
+  if (state.gesturePreset !== 'mouse' && state.gesturePreset !== 'pointer') return false;
+  return !!state.tracking || overlayTesting();
+}
+
+function overlaySend(payload) {
+  if (!bridge.connected || !bridge.ws || bridge.ws.readyState !== 1) return false;
+  const msg = { type: 'overlay', ...payload, dryRun: params.get('bridgeDry') === '1' };
+  try {
+    bridge.ws.send(JSON.stringify(msg));
+  } catch {
+    return false;
+  }
+  ringOverlay.log.push({ ...msg, at: Math.round(performance.now()) });
+  if (ringOverlay.log.length > 60) ringOverlay.log.shift();
+  return true;
+}
+
+function overlayPush(force = false) {
+  if (!overlayWire()) return;
+  if (!overlayShouldShow()) {
+    overlayHide();
+    return;
+  }
+  const now = performance.now();
+  ringOverlay.visible = true;
+  ringOverlay.style = state.gesturePreset === 'pointer' ? 'pointer' : 'mouse';
+  ringOverlay.moving = now - ringOverlay.lastMoveAt < 140;
+  if (!force && now - ringOverlay.lastSentAt < 33) return;
+  ringOverlay.lastSentAt = now;
+  ringOverlay.sentVisible = true;
+  overlaySend({
+    action: 'state',
+    visible: true,
+    pressed: !!ringOverlay.pressed,
+    hover: !!ringOverlay.hover,
+    moving: ringOverlay.moving,
+    style: ringOverlay.style,
+    clickSeq: ringOverlay.clickSeq,
+  });
+}
+
+function overlayHide() {
+  const wasSent = !!ringOverlay.sentVisible;
+  ringOverlay.visible = false;
+  ringOverlay.sentVisible = false;
+  ringOverlay.pressed = false;
+  ringOverlay.hover = false;
+  ringOverlay.moving = false;
+  if (wasSent) overlaySend({ action: 'hide', visible: false });
+}
+
+function overlayClick() {
+  ringOverlay.clickSeq = (ringOverlay.clickSeq + 1) % 1000000;
+  ringOverlay.lastMoveAt = performance.now();
+  overlayPush(true);
+}
+
+function syncGlobalRingUI() {
+  const el = $('globalRingToggle');
+  if (el) el.checked = !!state.globalRing;
+  const hint = $('ringStatus');
+  if (hint) {
+    if (!state.globalRing) hint.textContent = '全局指向环已关闭：指向只在本应用内使用双光标';
+    else if (!bridge.connected) hint.textContent = '全局指向环需要本地桥 + Python 悬浮层；当前仅应用内指向可用';
+    else hint.textContent = '全局指向环已开启：鼠标 / 指向在整块屏幕跟随系统光标，页面隐藏 / 最小化后仍可见';
+  }
+}
+
+function setGlobalRing(on) {
+  state.globalRing = !!on;
+  try { localStorage.setItem('mocap.globalRing', on ? '1' : '0'); } catch {}
+  if (!on) {
+    resetPointerGlobalState();
+    pointerGlobal.active = false;
+    hidePointerInteraction();
+    overlayHide();
+    resetSystemMouse();
+  } else {
+    hidePointerInteraction();
+    if (state.gesturePreset === 'mouse' && bridge.connected) bridgeSendMouse({ action: 'warm' });
+  }
+  syncGlobalRingUI();
+  setStatus(on
+    ? '全局指向环：开（鼠标 / 指向时屏幕跟随，页面隐藏仍可见）'
+    : '全局指向环：关（指向仅应用内双光标）');
+}
+
+function clearPointerGlobalHover() {
+  const old = pointerGlobal.target;
+  if (old) {
+    try { old.classList.remove('pointer-hover'); } catch {}
+  }
+  pointerGlobal.target = null;
+  pointerGlobal.hover = null;
+  pointerGlobal.dwellStart = 0;
+  pointerGlobal.dwellArmed = true;
+  ringOverlay.hover = false;
+}
+
+function resetPointerGlobalState() {
+  if (pointerGlobal.buttonHeld) {
+    bridgeSendMouse({ action: 'up', button: 'left' });
+    pointerGlobal.buttonHeld = false;
+  }
+  clearPointerGlobalHover();
+  pointerGlobal.x = 0.5;
+  pointerGlobal.y = 0.5;
+  pointerGlobal.hasPos = false;
+  pointerGlobal.handKey = '';
+  pointerGlobal.tips.clear();
+  pointerGlobal.rawHeld = false;
+  pointerGlobal.rawSince = 0;
+  pointerGlobal.pressAt = 0;
+  pointerGlobal.pressX = 0;
+  pointerGlobal.pressY = 0;
+  pointerGlobal.moved = 0;
+  pointerGlobal.lastMoveAt = 0;
+  pointerGlobal.lastClickAt = 0;
+  pointerGlobal.lastPointAt = 0;
+  pointerGlobal.pinchArmed = true;
+  pointerGlobal.warned = false;
+  ringOverlay.pressed = false;
+  ringOverlay.hover = false;
+}
+
+function pointerGlobalRaw(hand) {
+  if (!hand || handIsFist(hand)) return false;
+  const pinch = handPinch(hand);
+  return pointerGlobal.buttonHeld ? pinch < 0.46 : pinch < 0.26;
+}
+
+function pointerBridgeWarn() {
+  if (pointerGlobal.warned) return;
+  pointerGlobal.warned = true;
+  setStatus('系统级指向需要本地桥连接；已回退为应用内指向', 'error');
+}
+
+// 系统级指向（有本地桥时）：
+// 食指尖 → 系统鼠标；全局圆环显示移动 / 悬停 / 按压 / 点击；捏合 = 点击；
+// 应用窗口在前台时，指向按钮悬停高亮、停留 0.8 秒自动点击；窗口隐藏 / 最小化后仍可控制其他程序。
+function updatePointerGlobal(now) {
+  if (!pointerGlobal.active) {
+    hidePointerInteraction();
+    pointerGlobal.active = true;
+  }
+  const hands = activeHands || [];
+  const cands = [];
+  for (const hand of hands) {
+    const key = String(hand.key);
+    const sp = handScreenTip(hand);
+    const prev = pointerGlobal.tips.get(key);
+    let motion = 0;
+    if (sp && prev) motion = Math.hypot((sp.x - prev.x) * cssSize.w, (sp.y - prev.y) * cssSize.h);
+    if (sp) pointerGlobal.tips.set(key, { x: sp.x, y: sp.y, at: now });
+    cands.push({ hand, key, sp, motion, pointing: handIsPointing(hand), rawHeld: pointerGlobalRaw(hand) });
+  }
+  for (const key of Array.from(pointerGlobal.tips.keys())) {
+    if (!cands.some((c) => c.key === key)) pointerGlobal.tips.delete(key);
+  }
+
+  let chosen = null;
+  if (pointerGlobal.buttonHeld) chosen = cands.find((c) => c.key === pointerGlobal.handKey) || null;
+  if (!chosen) {
+    const pressed = cands.filter((c) => c.rawHeld && c.sp).sort((a, b) => b.motion - a.motion);
+    if (pressed.length) chosen = pressed[0];
+  }
+  if (!chosen) {
+    const pointing = cands.filter((c) => c.pointing && c.sp);
+    if (pointing.length) {
+      const current = pointing.find((c) => c.key === pointerGlobal.handKey);
+      const best = pointing.slice().sort((a, b) => b.motion - a.motion)[0];
+      chosen = current && current.motion >= best.motion - 4 ? current : best;
+    }
+  }
+  if (!chosen) chosen = cands.find((c) => c.key === pointerGlobal.handKey) || (cands.length === 1 ? cands[0] : null);
+  if (chosen) pointerGlobal.handKey = chosen.key;
+  else pointerGlobal.handKey = '';
+
+  const tipSp = chosen ? chosen.sp : null;
+  const pointing = !!(chosen && chosen.pointing && tipSp);
+  const rawHeld = !!(chosen && chosen.sp && chosen.rawHeld);
+  if (rawHeld !== pointerGlobal.rawHeld) {
+    if (now - pointerGlobal.rawSince >= 20) {
+      pointerGlobal.rawHeld = rawHeld;
+      pointerGlobal.rawSince = now;
+    }
+  }
+  const held = pointerGlobal.rawHeld;
+  if (tipSp) pointerGlobal.lastPointAt = now;
+
+  if (held && !pointerGlobal.buttonHeld) {
+    // 按下：把系统光标落到指尖位置，再按下左键
+    let tx = tipSp ? tipSp.x : pointerGlobal.x;
+    let ty = tipSp ? tipSp.y : pointerGlobal.y;
+    const pressDist = pointerGlobal.hasPos
+      ? Math.hypot((tx - pointerGlobal.x) * cssSize.w, (ty - pointerGlobal.y) * cssSize.h)
+      : 999;
+    if (!pointerGlobal.hasPos || pressDist > 1.5) {
+      pointerGlobal.hasPos = true;
+      pointerGlobal.lastMoveAt = now;
+      ringOverlay.lastMoveAt = now;
+      if (!bridgeSendMouse({ action: 'move', x: Math.round(tx * 10000) / 10000, y: Math.round(ty * 10000) / 10000 })) pointerBridgeWarn();
+    }
+    pointerGlobal.pressX = tx;
+    pointerGlobal.pressY = ty;
+    pointerGlobal.pressAt = now;
+    pointerGlobal.moved = 0;
+    pointerGlobal.x = tx;
+    pointerGlobal.y = ty;
+    if (bridgeSendMouse({ action: 'down', button: 'left' })) {
+      pointerGlobal.buttonHeld = true;
+    } else {
+      pointerBridgeWarn();
+    }
+  } else if (pointerGlobal.buttonHeld) {
+    // 按住：记录位移；不做拖动（指向以点击为主），松开时按短按 / 长按判定
+    if (tipSp) {
+      pointerGlobal.moved = Math.max(pointerGlobal.moved, Math.hypot((tipSp.x - pointerGlobal.pressX) * cssSize.w, (tipSp.y - pointerGlobal.pressY) * cssSize.h));
+    }
+  } else if (pointing && tipSp) {
+    let nx;
+    let ny;
+    if (!pointerGlobal.hasPos) {
+      nx = tipSp.x;
+      ny = tipSp.y;
+      pointerGlobal.hasPos = true;
+      pointerGlobal.x = nx;
+      pointerGlobal.y = ny;
+      pointerGlobal.lastMoveAt = now;
+      ringOverlay.lastMoveAt = now;
+      if (!bridgeSendMouse({ action: 'move', x: Math.round(nx * 10000) / 10000, y: Math.round(ny * 10000) / 10000 })) pointerBridgeWarn();
+    } else {
+      nx = pointerGlobal.x + (tipSp.x - pointerGlobal.x) * 0.65;
+      ny = pointerGlobal.y + (tipSp.y - pointerGlobal.y) * 0.65;
+      const delta = Math.hypot((nx - pointerGlobal.x) * cssSize.w, (ny - pointerGlobal.y) * cssSize.h);
+      pointerGlobal.x = nx;
+      pointerGlobal.y = ny;
+      if (delta > 0.25 && now - pointerGlobal.lastMoveAt >= 28) {
+        pointerGlobal.lastMoveAt = now;
+        ringOverlay.lastMoveAt = now;
+        if (!bridgeSendMouse({ action: 'move', x: Math.round(nx * 10000) / 10000, y: Math.round(ny * 10000) / 10000 })) pointerBridgeWarn();
+      }
+    }
+  }
+
+  // 松开：短按 = 点击；同时更新圆环的按压 / 涟漪
+  if (!held && pointerGlobal.buttonHeld) {
+    if (!bridgeSendMouse({ action: 'up', button: 'left' })) pointerBridgeWarn();
+    pointerGlobal.buttonHeld = false;
+    const duration = now - pointerGlobal.pressAt;
+    const tap = duration <= 450 && pointerGlobal.moved <= 14;
+    pointerGlobal.lastClickAt = tap ? now : pointerGlobal.lastClickAt;
+    if (tap) {
+      pointerGlobal.dwellStart = now;
+      pointerGlobal.dwellArmed = false;
+      ringOverlay.pressed = false;
+      overlayClick();
+    } else {
+      overlayPush(true);
+    }
+  }
+
+  // 应用内悬停 / 停留点击：仅在窗口前台可见时生效；页面隐藏 / 最小化后只做系统点击
+  const focused = document.hasFocus() && document.visibilityState === 'visible';
+  let target = null;
+  if (focused && pointerGlobal.hasPos) {
+    const px = clamp(pointerGlobal.x * cssSize.w, 0, cssSize.w);
+    const py = clamp(pointerGlobal.y * cssSize.h, 0, cssSize.h);
+    const under = document.elementFromPoint(px, py);
+    target = under && under.closest ? under.closest(POINTER_TARGET_SELECTOR) : null;
+  }
+  if (target !== pointerGlobal.target) {
+    clearPointerGlobalHover();
+    pointerGlobal.target = target;
+    pointerGlobal.hover = target;
+    pointerGlobal.dwellStart = target ? now : 0;
+    pointerGlobal.dwellArmed = true;
+    if (target) {
+      try { target.classList.add('pointer-hover'); } catch {}
+    }
+    ringOverlay.hover = !!target;
+    overlayPush(true);
+  } else if (!target) {
+    ringOverlay.hover = false;
+  }
+
+  if (target && pointing && focused && pointerGlobal.dwellArmed && !pointerGlobal.buttonHeld
+    && now - pointerGlobal.dwellStart > 800 && now - pointerGlobal.lastClickAt > 350) {
+    // 停留在应用内按钮 0.8 秒：用系统级点击落在光标当前位置（与真实鼠标点击一致）
+    pointerGlobal.dwellArmed = false;
+    pointerGlobal.lastClickAt = now;
+    pointerGlobal.dwellStart = now;
+    if (bridgeSendMouse({ action: 'click' })) {
+      overlayClick();
+    } else {
+      pointerBridgeWarn();
+    }
+  }
+
+  const pressedBefore = ringOverlay.pressed;
+  ringOverlay.pressed = pointerGlobal.buttonHeld;
+  if (ringOverlay.pressed !== pressedBefore) overlayPush(true);
+  else overlayPush();
+}
+
 function resetSystemMouse() {
   if (systemMouse.buttonHeld) {
     // 切换预设 / 停止捕捉时一定要松开左键，避免桌面残留“按住”状态
@@ -1858,11 +2646,18 @@ function resetSystemMouse() {
   systemMouse.handKey = '';
   systemMouse.warned = false;
   systemMouse.tips.clear();
+  ringOverlay.pressed = false;
+  ringOverlay.hover = false;
 }
 
 window.addEventListener('beforeunload', () => {
   if (systemMouse.buttonHeld) {
     try { bridge.ws?.send(JSON.stringify({ type: 'mouse', action: 'up', button: 'left' })); } catch {}
+  }
+  if (ringOverlay.sentVisible) {
+    try {
+      bridge.ws?.send(JSON.stringify({ type: 'overlay', action: 'hide', visible: false, dryRun: params.get('bridgeDry') === '1' }));
+    } catch {}
   }
 });
 
@@ -1991,6 +2786,7 @@ function updateSystemMouse(now) {
     systemMouse.hasPos = true;
     if (Math.abs(tx - prevX) > 0.0005 || Math.abs(ty - prevY) > 0.0005) {
       systemMouse.lastMoveAt = now;
+      ringOverlay.lastMoveAt = now;
       if (!bridgeSendMouse({ action: 'move', x: Math.round(tx * 10000) / 10000, y: Math.round(ty * 10000) / 10000 })) mouseBridgeWarn();
     }
     systemMouse.pressAt = now;
@@ -2025,6 +2821,7 @@ function updateSystemMouse(now) {
           systemMouse.y = ny;
           systemMouse.hasPos = true;
           systemMouse.lastMoveAt = now;
+          ringOverlay.lastMoveAt = now;
           if (!bridgeSendMouse({ action: 'move', x: Math.round(nx * 10000) / 10000, y: Math.round(ny * 10000) / 10000 })) mouseBridgeWarn();
         }
       }
@@ -2040,6 +2837,7 @@ function updateSystemMouse(now) {
     }
     if (now - systemMouse.lastMoveAt >= 28) {
       systemMouse.lastMoveAt = now;
+      ringOverlay.lastMoveAt = now;
       if (!bridgeSendMouse({ action: 'move', x: Math.round(systemMouse.x * 10000) / 10000, y: Math.round(systemMouse.y * 10000) / 10000 })) mouseBridgeWarn();
     }
   }
@@ -2054,6 +2852,8 @@ function updateSystemMouse(now) {
       systemMouse.lastTapX = systemMouse.pressX;
       systemMouse.lastTapY = systemMouse.pressY;
       systemMouse.tapValid = true;
+      ringOverlay.pressed = false;
+      overlayClick();
     } else {
       systemMouse.tapValid = false;
     }
@@ -2061,12 +2861,20 @@ function updateSystemMouse(now) {
     systemMouse.dragging = false;
   }
   if (systemMouse.tapValid && now - systemMouse.lastTapAt > 900) systemMouse.tapValid = false;
+  ringOverlay.hover = false;
+  if (ringOverlay.pressed !== systemMouse.buttonHeld) {
+    ringOverlay.pressed = systemMouse.buttonHeld;
+    overlayPush(true);
+  } else {
+    overlayPush();
+  }
 }
 
 function processControls(now) {
   if (state.gesturePreset === 'off') return;
   if (state.gesturePreset === 'pointer') {
-    updatePointerInteraction(now);
+    if (pointerGlobalMode()) updatePointerGlobal(now);
+    else updatePointerInteraction(now);
     return;
   }
   if (state.gesturePreset === 'mouse') {
@@ -2297,8 +3105,10 @@ function bridgeConnect() {
       if (bridge.ws !== ws) return;
       bridge.connected = true;
       bridge.retries = 0;
-    ws.send(JSON.stringify({ type: 'hello', client: 'mos' }));
+      ws.send(JSON.stringify({ type: 'hello', client: 'mos' }));
       if (state.gesturePreset === 'mouse') bridgeSendMouse({ action: 'warm' });
+      syncGlobalRingUI();
+      if (state.gesturePreset === 'mouse' || state.gesturePreset === 'pointer') overlayPush(true);
       updateOutputUI();
     };
     ws.onclose = () => {
@@ -2307,6 +3117,16 @@ function bridgeConnect() {
       // 桥断开时服务端会兜底松开左键，这里同步本地状态，避免重连后一直以为还按着
       systemMouse.buttonHeld = false;
       systemMouse.dragAnchor = null;
+      ringOverlay.visible = false;
+      ringOverlay.sentVisible = false;
+      ringOverlay.pressed = false;
+      ringOverlay.hover = false;
+      if (pointerGlobal.active || pointerGlobal.buttonHeld) {
+        resetPointerGlobalState();
+        pointerGlobal.active = false;
+        hidePointerInteraction();
+      }
+      syncGlobalRingUI();
       bridge.retries++;
       updateOutputUI();
       if (bridge.enabled) {
@@ -2424,6 +3244,9 @@ function applyObs() {
   if (state.obs) {
     onboard.classList.add('hidden');
     destroyParticleLibrary();
+    resetPointerGlobalState();
+    pointerGlobal.active = false;
+    overlayHide();
   } else if (PAGES[state.page]?.id === 'particles') {
     ensureParticleLibrary();
   }
@@ -2716,9 +3539,45 @@ window.__demo = {
   terminateVisionWorker,
   applyPage,
   get bridge() { return { enabled: bridge.enabled, connected: bridge.connected, retries: bridge.retries, actions: lastBridgeActions.map((a) => ({ ...a })), acks: bridgeAcks.map((a) => ({ ...a })), mouse: mouseLog.map((a) => ({ ...a })) }; },
+  get overlay() {
+    return {
+      enabled: state.globalRing,
+      wire: overlayWire(),
+      shouldShow: overlayShouldShow(),
+      globalPointer: pointerGlobalMode(),
+      state: {
+        visible: ringOverlay.visible, sentVisible: ringOverlay.sentVisible,
+        pressed: ringOverlay.pressed, hover: ringOverlay.hover, moving: ringOverlay.moving,
+        style: ringOverlay.style, clickSeq: ringOverlay.clickSeq,
+      },
+      log: ringOverlay.log.map((m) => ({ ...m })),
+      global: {
+        active: pointerGlobal.active, x: Math.round(pointerGlobal.x * 1000) / 1000, y: Math.round(pointerGlobal.y * 1000) / 1000,
+        target: pointerGlobal.target ? (pointerGlobal.target.id || pointerGlobal.target.dataset?.preset || pointerGlobal.target.className || 'target') : null,
+        buttonHeld: pointerGlobal.buttonHeld, handKey: pointerGlobal.handKey,
+      },
+    };
+  },
+  setGlobalRing,
   get workerTrack() { return trackPumpActive; },
   get live2d() { return { ready: !!live2dView, loaded: live2dLoaded, instance: live2dView }; },
   get particles() { return { loaded: !!particleLib, loading: !!particleLoadPromise, state: particleLib ? particleLib.state : null, effects: particleLib ? particleLib.effects : [] }; },
+  get remote() {
+    return {
+      cameraId: state.cameraId,
+      state: remoteUI.state,
+      error: remoteUI.error,
+      modalOpen: remoteUI.modalOpen,
+      pairing: remoteUI.pairing ? {
+        url: remoteUI.pairing.url, host: remoteUI.pairing.host, hosts: remoteUI.pairing.hosts,
+        hasQr: !!remoteUI.pairing.qrDataUrl, httpsPort: remoteUI.pairing.httpsPort,
+      } : null,
+      selected: remoteIsSelected(),
+      label: REMOTE_CAMERA_LABEL,
+    };
+  },
+  beginRemotePairing,
+  cancelRemotePairing,
   loadLive2DDemo,
   loadLive2DFiles,
   loadLive2DModelUrl,

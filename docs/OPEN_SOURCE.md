@@ -25,9 +25,11 @@ MOS 是一个纯本地运行的动态捕捉工作台，公开版本只保留三�
 | 路径 | 内容 | 许可 |
 | --- | --- | --- |
 | `src/` | 控制台、MediaPipe 推理与追踪、Live2D 集成、粒子库、页面服务 | 本项目 MIT |
-| `index.html`、`styles.css`、`server.mjs` | 界面与零依赖本地静态服务 | 本项目 MIT |
-| `bridge/` | 本地 WebSocket 桥（全局按键 / 系统鼠标 / OSC） | 本项目 MIT |
-| `scripts/` | 无边框桌面外壳启动脚本 | 本项目 MIT |
+| `index.html`、`styles.css`、`server.mjs` | 界面、本地静态服务、手机无线摄像头 HTTPS 配对服务（4174 / 信令） | 本项目 MIT |
+| `bridge/` | 本地 WebSocket 桥（全局按键 / 系统鼠标 / OSC / 全局指向环转发） | 本项目 MIT |
+| `remote/` | 手机端配对页面（HTTPS 4174；WebRTC、前后摄、Wake Lock） | 本项目 MIT |
+| `src/remote-camera.js` | PC 端手机摄像头配对 / WebRTC / 重连状态 | 本项目 MIT |
+| `scripts/` | 无边框桌面外壳启动脚本、全局指向环悬浮窗 `pointer_overlay.py` | 本项目 MIT |
 | `vendor/tasks-vision/` | MediaPipe Tasks Vision（wasm 离线） | Apache-2.0，保留 `LICENSE`、`NOTICE` |
 | `models/*.task` | MediaPipe 手势 / 面部模型 | Apache-2.0（按模型卡），见第三方声明 |
 | `vendor/kalidokit.js` | Kalidokit 1.1.5 本地打包（Live2D 头部姿态） | MIT，Copyright (c) 2021 yeemachine |
@@ -48,6 +50,7 @@ MOS 是一个纯本地运行的动态捕捉工作台，公开版本只保留三�
 | `.desktop-profile/`、`.chrome-mocap-profile/` | WebView2 / Chrome 用户数据（Cookie、历史、缓存等） | 忽略并清理 |
 | `node_modules/`、`out/`、`*.log`、`_osf.json`、`.certs/` | 依赖、运行产物、日志、后端状态、私有证书 | 忽略并清理 |
 
+
 `docs/LIVE2D_SETUP.md` 给出本地放置 Live2D 运行库、示例模型与自备模型的完整步骤。
 Git 忽略这些文件后，本机工作副本仍可继续使用；只是全新 clone 需要按文档补齐。
 
@@ -57,16 +60,17 @@ Git 忽略这些文件后，本机工作副本仍可继续使用；只是全新 
   替换为个人或组织名称。
 - **随仓库分发的第三方组件**：MediaPipe Tasks Vision（Apache-2.0，保留 `LICENSE` + `NOTICE`）、
   MediaPipe 模型（Apache-2.0，按模型卡）、Kalidokit（MIT，`vendor/kalidokit.js`）。
-- **通过 npm 安装的依赖**：pixi.js（MIT）、pixi-live2d-display（MIT）、ws（MIT）、
-  puppeteer-core（Apache-2.0，仅开发/测试）、esbuild（MIT，仅本地构建）。它们不直接提交，
-  但仍在 `THIRD_PARTY_NOTICES.md` 中列明。
-- **可选桌面外壳**：pywebview（BSD-3-Clause，用户自行 pip 安装）、Microsoft Edge WebView2
-  Runtime（系统组件，不随仓库分发）。二者都不在仓库中，也不适用 MIT。
+- **通过 npm 安装的依赖**：pixi.js（MIT）、pixi-live2d-display（MIT）、ws（MIT）、qrcode（MIT）、
+  selfsigned（MIT）、puppeteer-core（Apache-2.0，仅开发/测试）、esbuild（MIT，仅本地构建）。
+  它们不直接提交，但仍在 `THIRD_PARTY_NOTICES.md` 中列明。
+- **可选桌面外壳 / 悬浮环**：pywebview（BSD-3-Clause，用户自行 pip 安装）、Pillow（HPND，
+  全局指向环绘制，用户自行 pip 安装）、Microsoft Edge WebView2 Runtime（系统组件，不随仓库
+  分发）。均不在仓库中，也不适用 MIT。
 - **Live2D**：Cubism Core、Cubism Web Framework、示例模型与用户模型均**不适用 MIT**，且
   **不随本仓库分发**。完整说明见 `THIRD_PARTY_NOTICES.md` 第 3 节与 `LIVE2D_SETUP.md`。
 
-`vendor/kalidokit.js` 目前没有内嵌版权/许可头。建议在打包时加上 MIT 声明，或在仓库中
-保留 `THIRD_PARTY_NOTICES.md` 中的完整 MIT 文本；发布前可再确认一次。
+`vendor/kalidokit.js` 无内嵌版权头，已另附 `vendor/kalidokit.LICENSE`（MIT，Copyright (c) 2021
+yeemachine），并在 `THIRD_PARTY_NOTICES.md` 中列明。
 
 ## 5. 本地可用性与测试素材
 
@@ -155,13 +159,42 @@ Git 忽略这些文件后，本机工作副本仍可继续使用；只是全新 
 - `src/particles.js` / `src/particles.css` 为项目原创 WebGL / Canvas 代码，未引入第三方库；已确认无外部 import。
 - `test/particles.mjs` 已补齐并通过；`package.json` 新增 `test:all`（含 `test/particles.mjs` 与 `test:cache.mjs`、`test:bridge-*` 等全部用例），粒子模块已能正常渲染。
 - README 的“零上传”表述已补充说明：应用不上传摄像头画面与麦克风音频；MediaPipe 等第三方运行库可能按其隐私声明上报性能 / 使用指标。请确认最终措辞与 `THIRD_PARTY_NOTICES.md` 第 5 节一致。
-- README 截图：`docs/screenshots/` 已创建 4 张脱敏截图（01-main / 02-particles / 03-two-hand / 04-onboarding）；Live2D 模型画面因素材许可不随仓库提供；未复制任何含私有模型的旧截图。
+- README 截图：`docs/screenshots/` 已创建 7 张脱敏截图（01-main / 02-particles / 03-two-hand / 04-onboarding / 05-remote-pairing / 06-remote-capture / 07-global-ring）；05 的二维码与地址为脱敏占位（非真实配对 token / IP）；Live2D 模型画面因素材许可不随仓库提供；未复制任何含私有模型的旧截图。
+
+### 7.5 新增功能审计（全局指向环 / 手机无线摄像头）
+
+- **全局指向环**：`scripts/pointer_overlay.py` 为原创 Win32 Layered Window 绘制代码，只读系统光标、
+  不接收鼠标事件、不抓屏、不写文件（调试日志仅在 `MOS_OVERLAY_DEBUG=1` 时写 `overlay-debug.log`，
+  已命中 `*.log` 忽略）；由本地桥按需拉起，随桥退出结束。测试 `test/global-pointer.mjs` 使用
+  `bridgeDry=1` + `overlay=1`，不会在测试机桌面弹出悬浮窗或移动真实光标。真实悬浮窗与 bridge
+  转发已单独做截图验证。
+- **手机无线摄像头（局域网）**：仅监听局域网 HTTPS 4174（`selfsigned` 生成自签名证书到 `.certs/`，
+  已忽略；不提交）；配对 token 为一次性随机值、默认 5 分钟有效；信令只转发 SDP / ICE；媒体走
+  WebRTC P2P，不使用云 / STUN / TURN；不录制、不落盘。手机页 `remote/` 无外链资源、无统计脚本。
+  测试用假摄像头和第二个 headless 页面模拟手机端；不会写入真实用户媒体。`test/remote-camera.mjs`
+  20 项 + `test/remote-ui.mjs` UI 端到端；文档提示用户不要公开发布真实配对二维码 / token。
+- **截图脱敏**：`docs/screenshots/05-remote-pairing.png` 使用占位二维码与占位地址（不暴露本机
+  真实局域网 IP / token）；`06-remote-capture.png` 只显示“手机无线摄像头（局域网）已连接”状态与
+  控制台，无二维码 / IP / 个人画面；`07-global-ring.png` 是系统任务栏区域的小裁切，只含圆环与
+  任务栏图标，无桌面文件 / 个人信息。
+- **公开仓库不要提交**：`.certs/`、`overlay-*.log`、任何真实配对二维码或含局域网 IP 的截图；
+  `.gitignore` 已覆盖 `.certs/`、`*.log`、`test/shots/`。
+- **Kalidokit / Live2D**：无新增私有模型；Live2D 映射改动仅在 `src/live2d.js` 与测试中，不改变
+  仓库排除策略（`vendor/live2d*`、`test/assets/live2d/` 仍忽略）。
+
+### 7.6 Live2D 自动映射改造审计
+
+- 改动仅在 `src/live2d.js` 与 Live2D 测试（`auto-map` / `live2d-follow` / `live2d` / `mic` / `perf`）；不新增第三方依赖，不改 Live2D 运行时 / 模型的分发策略（`vendor/live2d*`、`test/assets/live2d/` 仍忽略）。
+- 映射在运行时读取模型自身参数目录与范围（moc3 core 参数 ID / min / max / default；moc2 参数枚举 + 标准 `PARAM_*` 探测；cdi3 名称；模型 Groups），自动生成 20 个语义角色映射；有界参数优先，避开无范围 / 空参数；所有目标值按模型范围适配并在 One-Euro 后再限幅。
+- 处理了动作（含 idle）覆盖面部参数的问题：映射在 `afterMotionUpdate` 之后、保存参数之前写入，并在跟随期间接管自动眨眼 / 呼吸 / focus；表情保留在映射之后叠加；人脸丢失后平滑回中并在 900ms 后释放给待机动作。
+- 验证：Haru（无 cdi3，42 参数）、Shizuku（moc2，58 参数）均 20/20 角色适配，读回误差 < 1e-6，8 秒跟随 `followed:true`；本机另有 cdi3 / moc2 私有模型（不随仓库）验证 20/20，不在测试中引用私有模型名或资源。
+- 限制：不覆盖肩 / 手臂、eye form / tear / sweat 等模型专属参数；moc2 非标准参数若既无 cdi3 也不在标准名探测表内不会自动发现；播放动作时已映射角色会被动作覆盖，未映射的身体 / 手臂仍播放。
 
 ## 8. 推荐 `.gitignore`
 
 维护者已在 2026-12-15 更新 `.gitignore`，当前内容已包含以下全部条目（包括 `test/assets/` 整目录、
 `vendor/.live2d-entry/` 与 `/_particles-test*`）。发布前仍需：确认 `.gitignore` 未被回退；删除
-`_particles-test*` 临时文件（已删除）；`docs/screenshots/` 的 4 张脱敏截图已创建。当前版本如下：
+`_particles-test*` 临时文件（已删除）；`docs/screenshots/` 的 7 张脱敏截图已创建。当前版本如下：
 
 ```gitignore
 # dependencies
@@ -216,9 +249,10 @@ Thumbs.db
    `docs/opensource-mocap.md` 等不在工作区或未暂存；`vendor/live2d*`、`test/assets/live2d/`
    留在本机但被忽略。
 4. **完成 README**：README 已重写，`E:\` 路径、私有模型名与旧功能描述已移除，“零上传”已补充
-   MediaPipe 指标说明；`docs/screenshots/` 已补齐 4 张脱敏截图（01-main / 02-particles /
-   03-two-hand / 04-onboarding，不含私有模型 / 个人信息，Live2D 模型画面按素材许可未包含），
-   并已核对措辞与 `THIRD_PARTY_NOTICES.md` 第 5 节一致。
+   MediaPipe 指标说明；`docs/screenshots/` 已补齐 7 张脱敏截图（01-main / 02-particles /
+   03-two-hand / 04-onboarding / 05-remote-pairing / 06-remote-capture / 07-global-ring，不含私有模型 /
+   个人信息，配对二维码与地址为占位；Live2D 模型画面按素材许可未包含），并已核对措辞与
+   `THIRD_PARTY_NOTICES.md` 第 5 节一致。
 5. **收尾测试**：私有模型引用与 `D:/...` 路径已清理（`path.resolve('test/assets/...')`），Chrome
    路径已改为 `CHROME_PATH` 回退；仍需确认依赖本地视频 / Live2D 示例模型的用例在素材缺失时会
    跳过或给出清晰报错，并在 README 中说明 `npm test` / `npm run test:all` 的前置条件。

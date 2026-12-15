@@ -178,7 +178,9 @@
       <div class="toggles">
         <label class="toggle"><input type="checkbox" id="skeletonToggle" checked /><i></i><span>关键点叠加</span></label>
         <label class="toggle"><input type="checkbox" id="mirrorToggle" checked /><i></i><span>镜像画面</span></label>
+        <label class="toggle"><input type="checkbox" id="globalRingToggle" checked /><i></i><span>全局指向环（屏幕悬浮，页面隐藏也可见）</span></label>
       </div>
+      <p class="mode-tip" id="ringStatus">全局指向环需要本地桥与 Python 悬浮层</p>
     </section>
 
     <section class="block">
@@ -243,11 +245,11 @@
     <div class="onboard-card">
       <div class="eyebrow">MOS · MEDIAPIPE · WEBGL · LOCAL FIRST</div>
       <h1>让身体<br />成为控制器</h1>
-      <p class="lead">MOS 默认是空气鼠标（控制整台电脑）：食指移动系统鼠标，捏合单击 / 按住拖动 / 双击；左右手都能指向并接管，窗口最小化 / 被遮挡时仍可控制前台。也可以进入 Live2D 让表情和头部驱动模型，或打开粒子库玩内置粒子效果（独立页面，离开即释放）。底部导航在控制台 / Live2D / 粒子库之间切换；右侧选择摄像头、捕捉模式和预设。“指向”只在本应用内（两只手各一个光标），控制电脑请用“鼠标”。只显示关键点，不显示摄像头画面；没有摄像头也可以使用 Live2D 与粒子库。</p>
+    <p class="lead">MOS 默认是空气鼠标（控制整台电脑）：食指移动系统鼠标，捏合单击 / 按住拖动 / 双击；左右手都能指向并接管，窗口最小化 / 被遮挡时仍可控制前台。也可以进入 Live2D 让表情和头部驱动模型，或打开粒子库玩内置粒子效果（独立页面，离开即释放）。底部导航在控制台 / Live2D / 粒子库之间切换；右侧选择摄像头、捕捉模式和预设。“指向”在有本地桥时是系统级指向：系统光标 + 屏幕悬浮圆环，捏合点击、应用内悬停 / 停留 0.8 秒点击，页面隐藏后仍可控制其他程序；没有本地桥时回退为应用内双光标。只显示关键点，不显示摄像头画面；没有摄像头也可以使用 Live2D 与粒子库。</p>
       <ul class="features">
         <li><span>01</span>无边框桌面窗口：底部选页，右侧选摄像头、模式与预设</li>
         <li><span>02</span>手势+面部同时捕捉：空气鼠标、Live2D 表情可同时进行</li>
-        <li><span>03</span>默认空气鼠标（左右手都能接管）；“指向”为本应用内双光标；头部默认只驱动模型</li>
+        <li><span>03</span>默认空气鼠标（左右手都能接管）；“指向”有本地桥时为系统级圆环指向；头部默认只驱动模型</li>
         <li><span>04</span>Live2D 与粒子库按需加载；粒子库离开页面即停止并释放资源</li>
       </ul>
       <div class="onboard-camera">
@@ -263,6 +265,43 @@
         <button class="btn" id="startFusion">手势+面部</button>
       </div>
       <div class="onboard-status" id="onboardStatus">首次启动只加载所选功能的模型；Live2D 与粒子库在进入对应页面时按需加载</div>
+    </div>
+  </div>
+
+  <div class="remote-modal hidden" id="remoteModal" role="dialog" aria-modal="true" aria-labelledby="remoteTitle">
+    <div class="remote-card">
+      <button class="remote-close" id="remoteClose" type="button" aria-label="关闭配对窗口" title="关闭">×</button>
+      <div class="eyebrow">REMOTE CAMERA · LAN · WEBRTC</div>
+      <h2 id="remoteTitle">手机无线摄像头（局域网）</h2>
+      <p class="remote-lead">电脑与手机连接同一 Wi-Fi；用手机扫描二维码打开页面（首次需信任本机自签名证书），允许摄像头后画面会通过局域网 WebRTC 直连到这台电脑。画面不经过云端，也不会上传。</p>
+      <div class="remote-body">
+        <div class="remote-qr-wrap">
+          <img id="remoteQr" alt="手机扫码配对二维码" />
+          <div class="remote-qr-placeholder" id="remoteQrPlaceholder">正在生成二维码…</div>
+        </div>
+        <div class="remote-info">
+          <div class="remote-status-row">
+            <span class="remote-dot" id="remoteDot"></span>
+            <span id="remoteStatus">正在准备配对…</span>
+          </div>
+          <label class="remote-label" for="remoteUrl">手机访问地址</label>
+          <div class="remote-url-row">
+            <input id="remoteUrl" readonly autocomplete="off" spellcheck="false" />
+            <button class="btn ghost small" id="remoteCopy" type="button">复制链接</button>
+          </div>
+          <ol class="remote-steps">
+            <li>确认手机与电脑在同一个 Wi-Fi / 局域网。</li>
+            <li>扫码或在手机浏览器打开上面的地址。</li>
+            <li>首次提示“连接不安全 / 证书不受信任”时，选择“高级 → 继续访问”（这是本机自签名证书）。</li>
+            <li>允许使用摄像头；连接成功后这里会显示“已连接”。</li>
+          </ol>
+          <p class="remote-hint" id="remoteHint">若手机打不开页面：检查 Windows 防火墙是否允许 Node.js 访问专用网络，或确认当前 Wi-Fi 未开启“AP 隔离”。</p>
+        </div>
+      </div>
+      <div class="remote-actions">
+        <button class="btn ghost" id="remoteRetry" type="button">重新生成二维码</button>
+        <button class="btn ghost" id="remoteCancel" type="button">取消配对</button>
+      </div>
     </div>
   </div>
 </div>

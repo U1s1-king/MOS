@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff6f9">
+  <meta name="color-scheme" content="light">
+  <title>MOS 手机无线摄像头</title>
+  <link rel="stylesheet" href="/remote/phone.css">
+</head>
+<body data-state="boot">
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-name">MOS</span>
+        <span class="brand-sub">手机无线摄像头</span>
+      </div>
+      <span class="badge" id="statusBadge" data-tone="idle">准备中</span>
+    </header>
+
+    <main class="main">
+      <section class="stage" id="stage" aria-label="摄像头预览">
+        <video id="preview" playsinline muted autoplay></video>
+        <div class="stage-empty" id="stageEmpty">
+          <div class="spinner" id="spinner" aria-hidden="true"></div>
+          <p id="stageText">正在准备摄像头…</p>
+        </div>
+        <span class="facing-tag" id="facingTag" hidden>后置摄像头</span>
+        <span class="live-tag" id="liveTag" hidden><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+      </section>
+
+      <p class="status" id="status" role="status" aria-live="polite">正在准备…</p>
+      <p class="status-detail" id="statusDetail" hidden></p>
+
+      <div class="actions">
+        <button class="btn btn-ghost" id="toggleCamera" type="button" disabled>切换到前置</button>
+        <button class="btn btn-ghost" id="retryBtn" type="button" hidden>重试</button>
+        <button class="btn btn-stop" id="stopBtn" type="button" hidden>停止并断开</button>
+      </div>
+
+      <section class="pair-card" id="pairCard">
+        <h2>连接说明</h2>
+        <ol class="steps">
+          <li>保持本页面打开，手机与电脑连接同一个 Wi-Fi。</li>
+          <li>首次打开会提示证书不受信任，点“高级”/“显示详细信息”后选择继续前往；这是电脑本地生成的自签名证书。</li>
+          <li>允许浏览器使用摄像头后会自动连接，电脑端显示画面即成功。</li>
+          <li>切勿在公共 Wi-Fi 上忽略证书警告；画面只在局域网内点对点传输，不经过云端。</li>
+        </ol>
+        <div class="pair-meta">
+          <span class="pair-meta-label">本页地址</span>
+          <code id="pageUrl">-</code>
+        </div>
+      </section>
+
+      <details class="help">
+        <summary>连接不上？查看排查步骤</summary>
+        <div class="help-body">
+          <h3>手机打不开页面</h3>
+          <ul>
+            <li>确认手机和电脑连接同一个 Wi-Fi，不要使用访客网络；路由器开启“AP 隔离”时设备无法互访。</li>
+            <li>Windows 首次运行会弹出防火墙提示，请允许 Node.js 访问“专用网络”；如已拒绝，可在“Windows 安全中心 - 防火墙和网络保护 - 允许应用通过防火墙”中勾选 Node.js，或放行 TCP 4174 端口。</li>
+            <li>电脑上的配对可能已过期（默认 5 分钟），请在电脑端重新生成二维码。</li>
+          </ul>
+          <h3>提示证书不安全 / 连接不是私密连接</h3>
+          <ul>
+            <li>这是电脑本地生成的自签名证书，仅用于局域网直连。点“高级”或“显示详细信息”，选择“继续前往 &lt;电脑局域网 IP&gt;（不安全）”。</li>
+            <li>如果页面能打开但一直显示连接中，可能是 iOS Safari 对自签名 WebSocket 的校验更严格：请在手机上安装并信任该证书，或改用 Android Chrome。</li>
+          </ul>
+          <h3>摄像头无法开启</h3>
+          <ul>
+            <li>浏览器地址栏或系统设置中允许摄像头权限；关闭其他正在占用摄像头的应用。</li>
+            <li>页面必须通过二维码中的 https:// 地址打开，http:// 地址无法使用摄像头。</li>
+            <li>Android Chrome 为主要支持浏览器；iOS 需 Safari 14.3 及以上。</li>
+          </ul>
+          <h3>连接中断或屏幕变暗</h3>
+          <ul>
+            <li>切到其他 App 或锁屏可能让浏览器暂停摄像头和网络；回到本页面后点“重试”。若提示配对已失效，请在电脑端重新生成二维码。</li>
+            <li>本页会尝试使用 Wake Lock 保持屏幕常亮（Android Chrome 支持；部分 iOS Safari 版本不支持，可在系统设置中延长自动锁屏时间）。</li>
+          </ul>
+          <h3>隐私</h3>
+          <ul>
+            <li>WebRTC 点对点直连，不使用云服务器、STUN 或 TURN，不录制也不保存画面；关闭本页面或点击“停止并断开”即停止传输。</li>
+          </ul>
+        </div>
+      </details>
+
+      <p class="foot">MOS · 局域网直连 · 关闭本页面即停止传输</p>
+    </main>
+  </div>
+  <script type="module" src="/remote/phone.js"></script>
+</body>
+</html>

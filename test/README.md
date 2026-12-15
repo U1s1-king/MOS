@@ -39,8 +39,24 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
 - 摄像头 / 模型：`camera-select.mjs`、`camera-pages.mjs`、`real-swipe.mjs`、`features.mjs`、
   `multiface.mjs`
 - Live2D：`live2d.mjs`、`live2d-follow.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
+  （`auto-map` 现在断言 20/20 角色映射、参数范围与读回一致；`live2d-follow` 对 Haru 与
+  Shizuku 各做 8 秒真实跟随并断言 `followed:true`；需要 `test/assets/face1.y4m` 与
+  `test/assets/live2d/{haru,shizuku}`，私有模型不在测试中引用）
 - 输出 / 服务：`output.mjs`、`cache.mjs`、`bridge-auto.mjs`、`bridge-gestures.mjs`
+- 全局指向 / 悬浮圆环：`global-pointer.mjs`（`overlay=1` + `bridgeDry=1` 驱动系统级指向状态机，
+  不移动真实光标、不弹悬浮窗；真实悬浮窗由 `scripts/pointer_overlay.py` 与 bridge 单独验证）
+- 手机无线摄像头：`remote-camera.mjs`（服务 / HTTPS / 二维码 / 信令 / WebRTC / 前后摄 / 断线 /
+  超时 / 降级，需 4173 + 4174 服务与假摄像头 `hand2.y4m`）、`remote-ui.mjs`（真实 UI 流程：
+  选择 → 配对弹窗 → 手机页 → 开始捕捉 → 手机断开 → 取消）
 - 粒子库：`particles.mjs`（懒加载、6 种效果、密度 / 暂停、离开销毁、再次进入）
 - 仓库：`no-emoji.mjs`
 
 测试产生的截图 / 日志写入 `test/shots/` 与仓库根目录日志，均已被忽略。
+
+## 手机摄像头测试说明
+
+- `remote-camera.mjs` 与 `remote-ui.mjs` 需要 `npm start` 正在运行（HTTP 4173 + HTTPS 4174），
+  并使用 `--ignore-certificate-errors` 与假摄像头；手机端用第二个 headless 页面模拟。
+- 测试不要求真实手机；真实手机需与电脑同一 Wi-Fi 并信任自签名证书。
+- 全局指向环测试不启动真实 Python 悬浮窗；真实运行需要 Python + Pillow
+  （`npm run setup:desktop`）与本地桥。
