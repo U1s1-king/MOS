@@ -80,6 +80,12 @@ user32.IsWindowVisible.restype = wt.BOOL
 user32.UpdateLayeredWindow.argtypes = [wt.HWND, wt.HDC, ctypes.POINTER(wt.POINT), ctypes.POINTER(wt.SIZE),
                                        wt.HDC, ctypes.POINTER(wt.POINT), wt.DWORD, ctypes.c_void_p, wt.DWORD]
 user32.UpdateLayeredWindow.restype = wt.BOOL
+gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+gdi32.CreateCompatibleDC.restype = wt.HDC
+gdi32.CreateDIBSection.argtypes = [wt.HDC, ctypes.c_void_p, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD]
+gdi32.CreateDIBSection.restype = wt.HBITMAP
+gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+gdi32.SelectObject.restype = wt.HGDIOBJ
 kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
 kernel32.GetModuleHandleW.restype = wt.HMODULE
 kernel32.GetCurrentProcessId.restype = wt.DWORD
@@ -217,7 +223,7 @@ class Overlay:
         bmi.biBitCount = 32
         bmi.biCompression = 0
         bits = ctypes.c_void_p()
-        self.dib = gdi32.CreateDIBSection(self.hdc_screen, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        self.dib = gdi32.CreateDIBSection(self.hdc_screen, ctypes.cast(ctypes.byref(bmi), ctypes.c_void_p), 0, ctypes.byref(bits), None, 0)
         self.bits = bits
         gdi32.SelectObject(self.memdc, self.dib)
 
