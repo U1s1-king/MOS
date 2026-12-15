@@ -69,41 +69,47 @@ const DENSITIES = {
   high: { count: 6000, label: '高', density: 1 },
 };
 
+// 面部互动参数：张嘴超过阈值触发冲击波，持续张嘴按间隔重复（约 220ms 一次）
+const FACE_OPEN_THRESHOLD = 0.35;
+const FACE_OPEN_RESET = 0.22;
+const FACE_BURST_INTERVAL = 220;
+const CAPTURE_MODE_LABEL = { hand: '手势', face: '面部', fusion: '手势+面部' };
+
 const FX_UI = {
   sakura: {
     tag: 'SAKURA',
     sub: '落樱 · 风',
-    hint: '移动指针 / 食指卷起风，点击或捏合击落一阵花瓣',
+    hint: '指针 / 手势 / 面部拂动花瓣；点击、捏合或张嘴卷起花雨',
     icon: '<path d="M12 20.5c-2.6-2.7-5-5.8-5-9.3C7 7.6 9.3 5.5 12 5.5s5 2.1 5 5.7c0 3.5-2.4 6.6-5 9.3Z"/><path d="M12 5.5C11.3 3.9 10 3 8.2 2.6M12 20.5c.7-2.6.5-5-.2-7.4"/>',
   },
   galaxy: {
     tag: 'GALAXY',
     sub: '旋臂 · 引力',
-    hint: '移动指针牵引引力井，点击或捏合让星环荡开涟漪',
+    hint: '指针 / 手势 / 面部牵引星河；点击、捏合或张嘴荡开星环',
     icon: '<path d="M12 3.2l1.9 5.2 5.2 1.9-5.2 1.9L12 17.4l-1.9-5.2L4.9 10.3l5.2-1.9z"/><circle cx="18.6" cy="5.4" r="1.1"/><circle cx="5.6" cy="17.8" r="1.1"/>',
   },
   aurora: {
     tag: 'AURORA',
     sub: '光带 · 极夜',
-    hint: '移动指针拨动极光，点击或捏合点亮一片光幕',
+    hint: '指针 / 手势 / 面部拨动极光；点击、捏合或张嘴点亮光幕',
     icon: '<path d="M3 14.6c2.6-6.2 5.6-6.2 8.2 0s5.8 6.2 8.4 0"/><path d="M3 18.8c2.6-3.8 5.6-3.8 8.2 0s5.8 3.8 8.4 0"/><path d="M5.4 8.2c2-3.6 4.6-3.6 6.6 0"/>',
   },
   fireworks: {
     tag: 'FIREWORKS',
     sub: '花火 · 绽放',
-    hint: '点击或捏合在任意位置绽放，夜空会自动升起花火',
+    hint: '点击 / 捏合 / 张嘴绽放花火；手势与面部同样可触发',
     icon: '<path d="M12 2.8v4.4M12 16.8v4.4M2.8 12h4.4M16.8 12h4.4M5.5 5.5l3.1 3.1M15.4 15.4l3.1 3.1M18.5 5.5l-3.1 3.1M8.6 15.4l-3.1 3.1"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
   },
   embers: {
     tag: 'EMBERS',
     sub: '火星 · 上升',
-    hint: '移动指针卷起火星，点击或捏合让余烬四散',
+    hint: '指针 / 手势 / 面部卷起火星；点击、捏合或张嘴让余烬四散',
     icon: '<path d="M12 2.8c1.2 3.4 5.2 5.1 5.2 9.7A5.2 5.2 0 0 1 6.8 12.6c0-2 .8-3.3 2-4.7.2 1.2.9 2 1.8 2.4-.1-3 .5-5.6 1.4-7.5Z"/><path d="M12 21a2.8 2.8 0 0 1-2.8-2.8c0-1.8 1.5-2.7 2.8-4.6 1.3 1.9 2.8 2.8 2.8 4.6A2.8 2.8 0 0 1 12 21Z"/>',
   },
   bubbles: {
     tag: 'DEEP SEA',
     sub: '气泡 · 水光',
-    hint: '移动指针拨开气泡，点击或捏合激起一圈涟漪',
+    hint: '指针 / 手势 / 面部拨开气泡；点击、捏合或张嘴激起涟漪',
     icon: '<circle cx="9.2" cy="14.2" r="5.4"/><circle cx="17.4" cy="7.2" r="2.5"/><circle cx="17.8" cy="17.6" r="1.7"/><path d="M6.9 11.6c.6-1.2 1.6-1.9 2.8-2.1"/>',
   },
 };
@@ -239,6 +245,23 @@ float fbm3(vec2 p) {
   }
   return s;
 }
+// 面部互动光效：克制柔光 + 张嘴能量环 + 微笑暖金闪点 + 眨眼微脉冲
+// （DOM 面环负责近场暖光；这里只做环境光与粒子层面的能量环，避免盖住粒子）
+vec3 faceGlow(vec3 col, vec2 w, vec2 fpos, float fpow, float fopen, float fsmile, float fblink, float t, vec3 c0, vec3 c1, vec3 c3) {
+  if (fpow <= 0.001) return col;
+  vec2 d = w - fpos;
+  float dist = length(d);
+  col += mix(c0, c1, 0.55) * exp(-dist * 3.6) * fpow * 0.07;
+  float ringR = 0.1 + 0.24 * fopen;
+  float rd = dist - ringR;
+  float ring = exp(-rd * rd * 300.0);
+  col += c0 * ring * fpow * fopen * 0.16;
+  col += c1 * exp(-dist * 7.0) * fpow * fopen * 0.08;
+  float spark = 0.55 + 0.45 * sin(t * 3.0 + dist * 14.0);
+  col += mix(c3, c0, 0.4) * (exp(-dist * 6.5) * 0.12 + ring * 0.08) * fpow * fsmile * spark;
+  col += c1 * exp(-dist * 8.0) * fpow * fblink * 0.05;
+  return col;
+}
 `;
 
 const BG_VS = `
@@ -291,8 +314,8 @@ void main() {
 
 const SAKURA_BG = `${FRAG_HEAD}
 varying vec2 vUv;
-uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse;
-uniform vec2 uPointer, uClick;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
 uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
 ${GLSL_NOISE}
 void main() {
@@ -330,6 +353,7 @@ void main() {
   col += mix(uCol1, uCol0, 0.5) * exp(-ringD * ringD * 200.0) * exp(-uClickAge * 2.6) * 0.35;
   float vig = 1.0 - smoothstep(0.45, 1.25, length(uv - 0.5) * 1.75);
   col *= 0.58 + 0.42 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -377,8 +401,8 @@ void main() {
 
 const GALAXY_BG = `${FRAG_HEAD}
 varying vec2 vUv;
-uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse;
-uniform vec2 uPointer, uClick;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
 uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
 ${GLSL_NOISE}
 void main() {
@@ -421,6 +445,7 @@ void main() {
   col += mix(uCol1, uCol0, exp(-cAge * 1.6)) * exp(-cD * cD * 240.0) * exp(-cAge * 2.2) * 0.55;
   float vig = 1.0 - smoothstep(0.42, 1.2, length(uv - 0.5) * 1.7);
   col *= 0.55 + 0.45 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -461,8 +486,8 @@ void main() {
 
 const AURORA_BG = `${FRAG_HEAD}
 varying vec2 vUv;
-uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse;
-uniform vec2 uPointer, uClick;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
 uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
 ${GLSL_NOISE}
 vec3 auroraBand(float x, float y, float base, float amp, float phase, float width, vec3 cA, vec3 cB, float t) {
@@ -521,6 +546,7 @@ void main() {
   col = mix(col, mcol * 0.72, 1.0 - smoothstep(ridge2 - 0.01, ridge2 + 0.012, w.y));
   float vig = 1.0 - smoothstep(0.42, 1.22, length((uv - 0.5) * vec2(1.0, 0.92)) * 1.7);
   col *= 0.58 + 0.42 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -552,8 +578,8 @@ void main() {
 
 const FIREWORKS_BG = `${FRAG_HEAD}
 varying vec2 vUv;
-uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse;
-uniform vec2 uPointer, uClick;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
 uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
 ${GLSL_NOISE}
 void main() {
@@ -589,6 +615,7 @@ void main() {
   col += mix(uCol1, uCol3, lr) * light * 0.55;
   float vig = 1.0 - smoothstep(0.45, 1.25, length(uv - 0.5) * 1.7);
   col *= 0.58 + 0.42 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -621,8 +648,8 @@ void main() {
 
 const EMBERS_BG = `${FRAG_HEAD}
 varying vec2 vUv;
-uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse;
-uniform vec2 uPointer, uClick;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
 uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
 ${GLSL_NOISE}
 void main() {
@@ -649,6 +676,7 @@ void main() {
   col += uCol2 * exp(-length(w - uClick) * 4.0) * exp(-cAge * 5.0) * 0.45;
   float vig = 1.0 - smoothstep(0.4, 1.22, length(uv - 0.5) * 1.75);
   col *= 0.54 + 0.46 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -690,8 +718,8 @@ void main() {
 
 const BUBBLES_BG = `${FRAG_HEAD}
 varying vec2 vUv;
-uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse;
-uniform vec2 uPointer, uClick;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
 uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
 ${GLSL_NOISE}
 void main() {
@@ -741,6 +769,7 @@ void main() {
   col += mix(uCol1, uCol0, 0.45) * (ring1 * 0.42 + ring2 * 0.28);
   float vig = 1.0 - smoothstep(0.42, 1.22, length(uv - 0.5) * 1.7);
   col *= 0.55 + 0.45 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -945,6 +974,39 @@ function fwLaunchRocket(fx, tx, ty) {
   fx.extra[k + 3] = rng();
 }
 
+// 面部张嘴时持续喷出的小火星（从面部位置向外/向上）
+function fwEmitFountain(fx, x, y, count) {
+  const rng = fx.rng;
+  const n = Math.max(1, Math.min(count | 0, 24));
+  for (let c = 0; c < n; c++) {
+    const i = fwAlloc(fx);
+    const j = i * 2;
+    const k = i * 4;
+    const a = Math.PI * 0.5 + (rng() - 0.5) * 2.1;
+    const sp = 0.22 + rng() * 0.62;
+    const life = 0.45 + rng() * 0.7;
+    fx.kind[i] = 1;
+    fx.pos[j] = x + (rng() - 0.5) * 0.06;
+    fx.pos[j + 1] = y + (rng() - 0.5) * 0.04;
+    fx.vel[j] = Math.cos(a) * sp;
+    fx.vel[j + 1] = Math.sin(a) * sp;
+    fx.life[i] = life;
+    fx.maxLife[i] = life;
+    fx.baseSize[i] = 0.007 + rng() * 0.008;
+    fx.grav[i] = 0.75;
+    fx.drag[i] = 1.5;
+    fx.baseAlpha[i] = 0.9 + rng() * 0.1;
+    fx.look[k] = fx.baseSize[i];
+    fx.look[k + 1] = 0;
+    fx.look[k + 2] = rng() * 0.8;
+    fx.look[k + 3] = 1;
+    fx.extra[k] = rng();
+    fx.extra[k + 1] = rng();
+    fx.extra[k + 2] = 1;
+    fx.extra[k + 3] = 0;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* 六个效果：init / update / burst                                     */
 /* ------------------------------------------------------------------ */
@@ -995,9 +1057,10 @@ const FX = {
         extra[k + 2] = phase;
         extra[k + 3] = spin;
       }
+      fx.emitTimer = 0;
       fx.activeCount = n;
     },
-    update(fx, dt, time, pointer) {
+    update(fx, dt, time, pointer, click, face, hand2) {
       const n = fx.count;
       const { pos, vel, look } = fx;
       const { fall, spin, phase, sway, baseAlpha, rot } = fx;
@@ -1010,6 +1073,34 @@ const FX = {
       const PR2 = 0.36 * 0.36;
       const k = Math.min(1, dt * 1.6);
       const mx = aspect + 0.25;
+      const fstr = face.strength;
+      const fopen = face.open;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
+      // 张嘴时从面部持续吹出花瓣（约每 120ms 一小簇）
+      if (fx.emitTimer > 0) fx.emitTimer -= dt;
+      if (fstr > 0.2 && fopen > 0.3 && fx.emitTimer <= 0) {
+        fx.emitTimer = 0.12;
+        const m = 2 + Math.floor(fopen * 5);
+        for (let c = 0; c < m; c++) {
+          const i = (rng() * n) | 0;
+          const j = i * 2;
+          const kk = i * 4;
+          const a = rng() * TAU;
+          const rr = Math.sqrt(rng()) * 0.12;
+          pos[j] = fx0 + Math.cos(a) * rr;
+          pos[j + 1] = fy0 + Math.sin(a) * rr;
+          const sp = 0.35 + rng() * 0.8;
+          vel[j] = Math.cos(a) * sp;
+          vel[j + 1] = Math.sin(a) * sp * 0.8 + 0.15;
+          const r = rng() * TAU;
+          rot[i] = r;
+          look[kk + 1] = r;
+        }
+      }
       for (let i = 0; i < n; i++) {
         const j = i * 2;
         const kk = i * 4;
@@ -1037,6 +1128,36 @@ const FX = {
             y += (ny * 0.9 + nx * 0.5) * f * dt * 1.6;
           }
         }
+        if (fstr > 0.01) {
+          const dx = x - fx0;
+          const dy = y - fy0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.49) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.49) * fstr;
+            // 面部：轻吸引 + 旋涡；张嘴时转为向外吹散
+            const pull = -0.55 + fopen * 1.6;
+            vx += (nx * pull - ny * 0.9) * f * dt * 2.6;
+            vy += (ny * pull + nx * 0.9) * f * dt * 2.6;
+            x += (nx * 0.35 - ny * 0.25) * f * dt;
+            y += (ny * 0.35 + nx * 0.25) * f * dt;
+          }
+        }
+        if (h2s > 0.01) {
+          const dx = x - h2x;
+          const dy = y - h2y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.1764) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.1764) * h2s;
+            vx += (nx * -0.45 - ny * 0.85) * f * dt * 2.2;
+            vy += (ny * -0.45 + nx * 0.85) * f * dt * 2.2;
+          }
+        }
         x += vx * dt;
         y += vy * dt;
         if (y < -1.32) {
@@ -1062,12 +1183,13 @@ const FX = {
       }
       fx.activeCount = n;
     },
-    burst(fx, x, y) {
+    burst(fx, x, y, power) {
       const n = fx.count;
       const rng = fx.rng;
       const { pos, vel, look } = fx;
       const rot = fx.rot;
-      const m = Math.min(n, Math.max(16, Math.round(n * 0.035)));
+      const pw = power == null ? 1 : Math.max(0.2, Math.min(1.6, power));
+      const m = Math.min(n, Math.max(12, Math.round(n * 0.035 * (0.6 + 0.6 * pw))));
       for (let c = 0; c < m; c++) {
         const i = (rng() * n) | 0;
         const j = i * 2;
@@ -1076,7 +1198,7 @@ const FX = {
         const rr = Math.sqrt(rng()) * 0.18;
         pos[j] = x + Math.cos(a) * rr;
         pos[j + 1] = y + Math.sin(a) * rr;
-        const sp = 0.35 + rng() * 0.9;
+        const sp = (0.35 + rng() * 0.9) * (0.7 + 0.45 * pw);
         vel[j] = Math.cos(a) * sp;
         vel[j + 1] = Math.sin(a) * sp * 0.75 + 0.22;
         const r = rng() * TAU;
@@ -1084,6 +1206,7 @@ const FX = {
         look[kk + 1] = r;
       }
       const R2 = 0.55 * 0.55;
+      const push = 1.6 * (0.55 + 0.6 * pw);
       for (let i = 0; i < n; i++) {
         const j = i * 2;
         const dx = pos[j] - x;
@@ -1092,8 +1215,8 @@ const FX = {
         if (d2 < R2) {
           const d = Math.sqrt(d2) + 1e-4;
           const f = 1 - d2 / R2;
-          vel[j] += (dx / d) * f * 1.6;
-          vel[j + 1] += (dy / d) * f * 1.6 + 0.2 * f;
+          vel[j] += (dx / d) * f * push;
+          vel[j + 1] += (dy / d) * f * push + 0.2 * f;
         }
       }
     },
@@ -1143,7 +1266,7 @@ const FX = {
       }
       fx.activeCount = n;
     },
-    update(fx, dt, time, pointer, click) {
+    update(fx, dt, time, pointer, click, face, hand2) {
       const n = fx.count;
       const { pos } = fx;
       const { rad, a0, hgt, wob, wph, orb, ox, oy } = fx;
@@ -1155,6 +1278,14 @@ const FX = {
       const cAge = click.age;
       const ckx = click.x;
       const cky = click.y;
+      const cpower = click.power == null ? 1 : click.power;
+      const fstr = face.strength;
+      const fopen = face.open;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
       const R2 = 0.56 * 0.56;
       const damp = Math.exp(-dt * 1.7);
       for (let i = 0; i < n; i++) {
@@ -1178,6 +1309,39 @@ const FX = {
             dy += (ddy / d * 0.35 + ddx / d * 0.75) * f * dt * 2.0;
           }
         }
+        if (fstr > 0.01) {
+          const ddx = fx0 - bx;
+          const ddy = fy0 - by;
+          const d2 = ddx * ddx + ddy * ddy;
+          if (d2 < 0.64) {
+            const d = Math.sqrt(d2) + 1e-3;
+            const f = (1 - d2 / 0.64) * fstr;
+            dx += (ddx / d * 0.55 - ddy / d * 0.85) * f * dt * 2.4;
+            dy += (ddy / d * 0.55 + ddx / d * 0.85) * f * dt * 2.4;
+          }
+          // 张嘴：以面部为圆心的环形波把星尘向外推
+          if (fopen > 0.04) {
+            const odx = bx - fx0;
+            const ody = by - fy0;
+            const od = Math.sqrt(odx * odx + ody * ody) + 1e-3;
+            const ringF = 0.14 + 0.46 * fopen;
+            const drF = od - ringF;
+            const bandF = Math.exp(-(drF * drF) / 0.02) * fopen * fstr;
+            dx += (odx / od) * bandF * dt * 1.5;
+            dy += (ody / od) * bandF * dt * 1.5;
+          }
+        }
+        if (h2s > 0.01) {
+          const ddx = h2x - bx;
+          const ddy = h2y - by;
+          const d2 = ddx * ddx + ddy * ddy;
+          if (d2 < 0.36) {
+            const d = Math.sqrt(d2) + 1e-3;
+            const f = (1 - d2 / 0.36) * h2s;
+            dx += (ddx / d * 0.4 - ddy / d * 0.75) * f * dt * 2.0;
+            dy += (ddy / d * 0.4 + ddx / d * 0.75) * f * dt * 2.0;
+          }
+        }
         if (cAge < 1.8) {
           const ddx = bx - ckx;
           const ddy = by - cky;
@@ -1185,8 +1349,8 @@ const FX = {
           const ring = cAge * 2.35;
           const dr = d - ring;
           const band = Math.exp(-(dr * dr) / 0.0121) * Math.exp(-cAge * 1.9);
-          dx += (ddx / d) * band * dt * 1.6;
-          dy += (ddy / d) * band * dt * 1.6;
+          dx += (ddx / d) * band * dt * 1.6 * (0.45 + 0.55 * cpower);
+          dy += (ddy / d) * band * dt * 1.6 * (0.45 + 0.55 * cpower);
         }
         dx *= damp;
         dy *= damp;
@@ -1245,9 +1409,10 @@ const FX = {
         extra[k + 2] = 0;
         extra[k + 3] = 0;
       }
+      fx.emitTimer = 0;
       fx.activeCount = n;
     },
-    update(fx, dt, time, pointer) {
+    update(fx, dt, time, pointer, click, face, hand2) {
       const n = fx.count;
       const { pos, vel, look } = fx;
       const { drift, rise, phase, wob, baseAlpha } = fx;
@@ -1259,6 +1424,32 @@ const FX = {
       const PR2 = 0.5 * 0.5;
       const mx = aspect + 0.15;
       const k = Math.min(1, dt * 1.5);
+      const fstr = face.strength;
+      const fopen = face.open;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
+      // 张嘴时从面部持续飘出光尘
+      if (fx.emitTimer > 0) fx.emitTimer -= dt;
+      if (fstr > 0.2 && fopen > 0.3 && fx.emitTimer <= 0) {
+        fx.emitTimer = 0.11;
+        const m = 3 + Math.floor(fopen * 6);
+        for (let c = 0; c < m; c++) {
+          const i = (rng() * n) | 0;
+          const j = i * 2;
+          const kk = i * 4;
+          const a = rng() * TAU;
+          const rr = Math.sqrt(rng()) * 0.14;
+          pos[j] = fx0 + Math.cos(a) * rr;
+          pos[j + 1] = fy0 + Math.sin(a) * rr;
+          const sp = 0.25 + rng() * 0.65;
+          vel[j] = Math.cos(a) * sp;
+          vel[j + 1] = Math.sin(a) * sp * 0.75 + 0.2;
+          look[kk + 2] = rng();
+        }
+      }
       for (let i = 0; i < n; i++) {
         const j = i * 2;
         const kk = i * 4;
@@ -1286,6 +1477,35 @@ const FX = {
             y += (ny * 0.8 + nx * 0.4) * f * dt * 1.4;
           }
         }
+        if (fstr > 0.01) {
+          const dx = x - fx0;
+          const dy = y - fy0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.49) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.49) * fstr;
+            const pull = -0.45 + fopen * 1.5;
+            vx += (nx * pull - ny * 0.95) * f * dt * 2.6;
+            vy += (ny * pull + nx * 0.95) * f * dt * 2.6;
+            x += (nx * 0.4 - ny * 0.3) * f * dt;
+            y += (ny * 0.4 + nx * 0.3) * f * dt;
+          }
+        }
+        if (h2s > 0.01) {
+          const dx = x - h2x;
+          const dy = y - h2y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.2025) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.2025) * h2s;
+            vx += (nx * -0.4 - ny * 0.8) * f * dt * 2.2;
+            vy += (ny * -0.4 + nx * 0.8) * f * dt * 2.2;
+          }
+        }
         x += vx * dt;
         y += vy * dt;
         if (y > 1.28) {
@@ -1306,11 +1526,12 @@ const FX = {
       }
       fx.activeCount = n;
     },
-    burst(fx, x, y) {
+    burst(fx, x, y, power) {
       const n = fx.count;
       const rng = fx.rng;
       const { pos, vel, look } = fx;
-      const m = Math.min(n, Math.max(20, Math.round(n * 0.04)));
+      const pw = power == null ? 1 : Math.max(0.2, Math.min(1.6, power));
+      const m = Math.min(n, Math.max(14, Math.round(n * 0.04 * (0.6 + 0.6 * pw))));
       for (let c = 0; c < m; c++) {
         const i = (rng() * n) | 0;
         const j = i * 2;
@@ -1319,12 +1540,13 @@ const FX = {
         const rr = Math.sqrt(rng()) * 0.22;
         pos[j] = x + Math.cos(a) * rr;
         pos[j + 1] = y + Math.sin(a) * rr;
-        const sp = 0.25 + rng() * 0.8;
+        const sp = (0.25 + rng() * 0.8) * (0.7 + 0.45 * pw);
         vel[j] = Math.cos(a) * sp;
         vel[j + 1] = Math.sin(a) * sp * 0.7 + 0.28;
         look[kk + 2] = rng();
       }
       const R2 = 0.6 * 0.6;
+      const push = 1.5 * (0.55 + 0.6 * pw);
       for (let i = 0; i < n; i++) {
         const j = i * 2;
         const dx = pos[j] - x;
@@ -1333,8 +1555,8 @@ const FX = {
         if (d2 < R2) {
           const d = Math.sqrt(d2) + 1e-4;
           const f = 1 - d2 / R2;
-          vel[j] += (dx / d) * f * 1.5;
-          vel[j + 1] += (dy / d) * f * 1.5 + 0.25 * f;
+          vel[j] += (dx / d) * f * push;
+          vel[j + 1] += (dy / d) * f * push + 0.25 * f;
         }
       }
     },
@@ -1360,6 +1582,7 @@ const FX = {
       fx.burstScale = env.density === 'low' ? 0.68 : env.density === 'high' ? 1.55 : 1.0;
       fx.interval = env.density === 'low' ? 1.05 : env.density === 'high' ? 0.6 : 0.82;
       fx.autoTimer = 0.35 + rng() * 0.3;
+      fx.emitTimer = 0;
       const { pos, vel, look, extra } = fx;
       // 夜空里缓缓飘动的萤火 / 余烬尘
       for (let i = 0; i < fx.ambientCount; i++) {
@@ -1394,7 +1617,7 @@ const FX = {
       }
       fx.activeCount = fwCount(fx);
     },
-    update(fx, dt, time, pointer) {
+    update(fx, dt, time, pointer, click, face, hand2) {
       const n = fx.count;
       const rng = fx.rng;
       const { pos, vel, look, extra } = fx;
@@ -1404,6 +1627,19 @@ const FX = {
       const px = pointer.x;
       const py = pointer.y;
       const PR2 = 0.32 * 0.32;
+      const fstr = face.strength;
+      const fopen = face.open;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
+      // 张嘴时持续从面部喷出小火星
+      if (fx.emitTimer > 0) fx.emitTimer -= dt;
+      if (fstr > 0.2 && fopen > 0.28 && fx.emitTimer <= 0) {
+        fx.emitTimer = 0.11;
+        fwEmitFountain(fx, fx0, fy0, 2 + Math.round(fopen * 9));
+      }
       // 自动升空
       fx.autoTimer -= dt;
       if (fx.autoTimer <= 0) {
@@ -1437,6 +1673,30 @@ const FX = {
               const f = (1 - d2 / PR2) * pstr;
               x += (dx / d * 0.9 - dy / d * 0.4) * f * dt * 1.4;
               y += (dy / d * 0.9 + dx / d * 0.4) * f * dt * 1.4;
+            }
+          }
+          if (fstr > 0.01) {
+            const dx = x - fx0;
+            const dy = y - fy0;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < 0.36) {
+              const d = Math.sqrt(d2) + 1e-3;
+              const nx = dx / d;
+              const ny = dy / d;
+              const f = (1 - d2 / 0.36) * fstr * (1.0 + fopen);
+              x += (nx * -0.35 - ny * 0.55) * f * dt * 1.8;
+              y += (ny * -0.35 + nx * 0.55) * f * dt * 1.8;
+            }
+          }
+          if (h2s > 0.01) {
+            const dx = x - h2x;
+            const dy = y - h2y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < 0.16) {
+              const d = Math.sqrt(d2) + 1e-3;
+              const f = (1 - d2 / 0.16) * h2s;
+              x += ((dx / d) * -0.4 - (dy / d) * 0.5) * f * dt * 1.6;
+              y += ((dy / d) * -0.4 + (dx / d) * 0.5) * f * dt * 1.6;
             }
           }
           if (y > 1.12) {
@@ -1486,6 +1746,31 @@ const FX = {
             vy += (dy / d * 0.8 + dx / d * 0.5) * f * dt * 3.0;
           }
         }
+        if (fstr > 0.01) {
+          const dx = x - fx0;
+          const dy = y - fy0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.1764) {
+            const d = Math.sqrt(d2) + 1e-3;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.1764) * fstr;
+            const pull = -0.35 + fopen * 1.1;
+            vx += (nx * pull - ny * 0.4) * f * dt * 2.6;
+            vy += (ny * pull + nx * 0.4) * f * dt * 2.6;
+          }
+        }
+        if (h2s > 0.01) {
+          const dx = x - h2x;
+          const dy = y - h2y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.09) {
+            const d = Math.sqrt(d2) + 1e-3;
+            const f = (1 - d2 / 0.09) * h2s;
+            vx += ((dx / d) * -0.4 - (dy / d) * 0.4) * f * dt * 2.2;
+            vy += ((dy / d) * -0.4 + (dx / d) * 0.4) * f * dt * 2.2;
+          }
+        }
         pos[j] = x;
         pos[j + 1] = y;
         vel[j] = vx;
@@ -1503,8 +1788,8 @@ const FX = {
       }
       fx.activeCount = alive;
     },
-    burst(fx, x, y) {
-      fwExplode(fx, x, y, Math.floor(fx.rng() * 5), 1);
+    burst(fx, x, y, power) {
+      fwExplode(fx, x, y, Math.floor(fx.rng() * 5), power == null ? 1 : power);
       fx.activeCount = fwCount(fx);
     },
   },
@@ -1546,9 +1831,10 @@ const FX = {
         extra[k + 2] = 0;
         extra[k + 3] = 0;
       }
+      fx.emitTimer = 0;
       fx.activeCount = n;
     },
-    update(fx, dt, time, pointer) {
+    update(fx, dt, time, pointer, click, face, hand2) {
       const n = fx.count;
       const { pos, vel, look } = fx;
       const { rise, phase, wob, freq, baseAlpha } = fx;
@@ -1560,6 +1846,33 @@ const FX = {
       const py = pointer.y;
       const PR2 = 0.55 * 0.55;
       const k = Math.min(1, dt * 1.9);
+      const fstr = face.strength;
+      const fopen = face.open;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
+      // 张嘴时从面部持续喷出余烬
+      if (fx.emitTimer > 0) fx.emitTimer -= dt;
+      if (fstr > 0.2 && fopen > 0.3 && fx.emitTimer <= 0) {
+        fx.emitTimer = 0.1;
+        const m = 2 + Math.floor(fopen * 5);
+        for (let c = 0; c < m; c++) {
+          const i = (rng() * n) | 0;
+          const j = i * 2;
+          const kk = i * 4;
+          const a = rng() * TAU;
+          const rr = Math.sqrt(rng()) * 0.16;
+          pos[j] = fx0 + Math.cos(a) * rr;
+          pos[j + 1] = fy0 + Math.sin(a) * rr;
+          const sp = 0.3 + rng() * 0.85;
+          vel[j] = Math.cos(a) * sp;
+          vel[j + 1] = Math.sin(a) * sp * 0.8 + 0.25;
+          look[kk + 0] = 0.006 + Math.pow(rng(), 2.0) * 0.022;
+          look[kk + 2] = rng();
+        }
+      }
       for (let i = 0; i < n; i++) {
         const j = i * 2;
         const kk = i * 4;
@@ -1587,6 +1900,35 @@ const FX = {
             y += (ny * 0.6 + nx * 0.35) * f * dt * 1.2;
           }
         }
+        if (fstr > 0.01) {
+          const dx = x - fx0;
+          const dy = y - fy0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.5625) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.5625) * fstr;
+            const pull = -0.5 + fopen * 1.5;
+            vx += (nx * pull - ny * 1.0) * f * dt * 3.2;
+            vy += (ny * pull + nx * 1.0) * f * dt * 3.2;
+            x += (nx * 0.4 - ny * 0.3) * f * dt;
+            y += (ny * 0.4 + nx * 0.3) * f * dt;
+          }
+        }
+        if (h2s > 0.01) {
+          const dx = x - h2x;
+          const dy = y - h2y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.25) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.25) * h2s;
+            vx += (nx * -0.45 - ny * 0.85) * f * dt * 2.4;
+            vy += (ny * -0.45 + nx * 0.85) * f * dt * 2.4;
+          }
+        }
         x += vx * dt;
         y += vy * dt;
         if (y > 1.36) {
@@ -1606,11 +1948,12 @@ const FX = {
       }
       fx.activeCount = n;
     },
-    burst(fx, x, y) {
+    burst(fx, x, y, power) {
       const n = fx.count;
       const rng = fx.rng;
       const { pos, vel, look } = fx;
-      const m = Math.min(n, Math.max(18, Math.round(n * 0.04)));
+      const pw = power == null ? 1 : Math.max(0.2, Math.min(1.6, power));
+      const m = Math.min(n, Math.max(12, Math.round(n * 0.04 * (0.6 + 0.6 * pw))));
       for (let c = 0; c < m; c++) {
         const i = (rng() * n) | 0;
         const j = i * 2;
@@ -1619,13 +1962,14 @@ const FX = {
         const rr = Math.sqrt(rng()) * 0.2;
         pos[j] = x + Math.cos(a) * rr;
         pos[j + 1] = y + Math.sin(a) * rr;
-        const sp = 0.3 + rng() * 0.95;
+        const sp = (0.3 + rng() * 0.95) * (0.7 + 0.45 * pw);
         vel[j] = Math.cos(a) * sp;
         vel[j + 1] = Math.sin(a) * sp * 0.75 + 0.25;
         look[kk + 2] = rng();
         look[kk + 0] = 0.006 + Math.pow(rng(), 2.0) * 0.022;
       }
       const R2 = 0.6 * 0.6;
+      const push = 1.4 * (0.55 + 0.6 * pw);
       for (let i = 0; i < n; i++) {
         const j = i * 2;
         const dx = pos[j] - x;
@@ -1634,8 +1978,8 @@ const FX = {
         if (d2 < R2) {
           const d = Math.sqrt(d2) + 1e-4;
           const f = 1 - d2 / R2;
-          vel[j] += (dx / d) * f * 1.4;
-          vel[j + 1] += (dy / d) * f * 1.4 + 0.15 * f;
+          vel[j] += (dx / d) * f * push;
+          vel[j + 1] += (dy / d) * f * push + 0.15 * f;
         }
       }
     },
@@ -1679,9 +2023,10 @@ const FX = {
         extra[k + 2] = 0;
         extra[k + 3] = 0;
       }
+      fx.emitTimer = 0;
       fx.activeCount = n;
     },
-    update(fx, dt, time, pointer) {
+    update(fx, dt, time, pointer, click, face, hand2) {
       const n = fx.count;
       const { pos, vel, look } = fx;
       const { rise, wob, freq, phase, baseAlpha } = fx;
@@ -1693,6 +2038,33 @@ const FX = {
       const py = pointer.y;
       const PR2 = 0.62 * 0.62;
       const k = Math.min(1, dt * 1.7);
+      const fstr = face.strength;
+      const fopen = face.open;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
+      // 张嘴时从面部持续冒出小气泡
+      if (fx.emitTimer > 0) fx.emitTimer -= dt;
+      if (fstr > 0.2 && fopen > 0.3 && fx.emitTimer <= 0) {
+        fx.emitTimer = 0.12;
+        const m = 1 + Math.floor(fopen * 4);
+        for (let c = 0; c < m; c++) {
+          const i = (rng() * n) | 0;
+          const j = i * 2;
+          const kk = i * 4;
+          const a = rng() * TAU;
+          const rr = Math.sqrt(rng()) * 0.16;
+          pos[j] = fx0 + Math.cos(a) * rr;
+          pos[j + 1] = fy0 + Math.sin(a) * rr;
+          const sp = 0.25 + rng() * 0.55;
+          vel[j] = Math.cos(a) * sp;
+          vel[j + 1] = Math.sin(a) * sp * 0.8 + 0.1;
+          look[kk + 0] = 0.004 + Math.pow(rng(), 1.6) * 0.012;
+          look[kk + 2] = rng();
+        }
+      }
       for (let i = 0; i < n; i++) {
         const j = i * 2;
         const kk = i * 4;
@@ -1720,6 +2092,35 @@ const FX = {
             y += (ny * 0.8 + nx * 0.4) * f * dt * 1.2;
           }
         }
+        if (fstr > 0.01) {
+          const dx = x - fx0;
+          const dy = y - fy0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.64) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.64) * fstr;
+            const pull = -0.55 + fopen * 1.8;
+            vx += (nx * pull - ny * 0.9) * f * dt * 3.0;
+            vy += (ny * pull + nx * 0.9) * f * dt * 3.0;
+            x += (nx * 0.45 - ny * 0.3) * f * dt;
+            y += (ny * 0.45 + nx * 0.3) * f * dt;
+          }
+        }
+        if (h2s > 0.01) {
+          const dx = x - h2x;
+          const dy = y - h2y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.36) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.36) * h2s;
+            vx += (nx * 1.0 - ny * 0.8) * f * dt * 3.0;
+            vy += (ny * 1.0 + nx * 0.8) * f * dt * 3.0;
+          }
+        }
         x += vx * dt;
         y += vy * dt;
         if (y > 1.28) {
@@ -1741,11 +2142,12 @@ const FX = {
       }
       fx.activeCount = n;
     },
-    burst(fx, x, y) {
+    burst(fx, x, y, power) {
       const n = fx.count;
       const rng = fx.rng;
       const { pos, vel, look } = fx;
-      const m = Math.min(n, Math.max(16, Math.round(n * 0.03)));
+      const pw = power == null ? 1 : Math.max(0.2, Math.min(1.6, power));
+      const m = Math.min(n, Math.max(10, Math.round(n * 0.03 * (0.6 + 0.6 * pw))));
       for (let c = 0; c < m; c++) {
         const i = (rng() * n) | 0;
         const j = i * 2;
@@ -1754,12 +2156,13 @@ const FX = {
         const rr = Math.sqrt(rng()) * 0.22;
         pos[j] = x + Math.cos(a) * rr;
         pos[j + 1] = y + Math.sin(a) * rr;
-        const sp = 0.22 + rng() * 0.6;
+        const sp = (0.22 + rng() * 0.6) * (0.7 + 0.45 * pw);
         vel[j] = Math.cos(a) * sp;
         vel[j + 1] = Math.sin(a) * sp * 0.8 + 0.12;
         look[kk + 2] = rng();
       }
       const R2 = 0.7 * 0.7;
+      const push = 1.5 * (0.55 + 0.6 * pw);
       for (let i = 0; i < n; i++) {
         const j = i * 2;
         const dx = pos[j] - x;
@@ -1768,8 +2171,8 @@ const FX = {
         if (d2 < R2) {
           const d = Math.sqrt(d2) + 1e-4;
           const f = 1 - d2 / R2;
-          vel[j] += (dx / d) * f * 1.5;
-          vel[j + 1] += (dy / d) * f * 1.5 + 0.08 * f;
+          vel[j] += (dx / d) * f * push;
+          vel[j + 1] += (dy / d) * f * push + 0.08 * f;
         }
       }
     },
@@ -1810,9 +2213,19 @@ function buildTemplate() {
   const hintIcon = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5l5.2 16.2 2.3-6.4 6.5-2.2z"/><path d="M13.6 14.2l4.6 5.2"/></svg>';
 
   return (
-    '<canvas class="mos-particles-canvas" aria-label="粒子实验室画布：移动指针或食指扰动粒子，点击或捏合触发绽放"></canvas>' +
+    '<canvas class="mos-particles-canvas" aria-label="粒子实验室画布：移动指针、手势或面部扰动粒子，点击、捏合或张嘴触发绽放"></canvas>' +
     '<div class="mos-particles-vignette" aria-hidden="true"></div>' +
     '<div class="mos-particles-cursor" aria-hidden="true"><span></span></div>' +
+    '<div class="mos-particles-cursor mos-particles-cursor-2" aria-hidden="true"><span></span></div>' +
+    '<div class="mos-particles-face" data-face-marker aria-hidden="true">' +
+      '<i class="mos-particles-face-pulse"></i>' +
+      '<i class="mos-particles-face-glow"></i>' +
+      '<i class="mos-particles-face-ring"></i>' +
+      '<i class="mos-particles-face-core"></i>' +
+      '<i class="mos-particles-face-mouth"></i>' +
+      '<i class="mos-particles-face-cheek mos-particles-face-cheek-l"></i>' +
+      '<i class="mos-particles-face-cheek mos-particles-face-cheek-r"></i>' +
+    '</div>' +
 
     '<header class="mos-particles-top">' +
       '<div class="mos-particles-heading">' +
@@ -1829,6 +2242,20 @@ function buildTemplate() {
         '<button type="button" class="mos-particles-pause" data-pause aria-pressed="false" aria-label="暂停动画" title="暂停 / 继续">' +
           pauseIcon + '<span data-pause-label>暂停</span>' +
         '</button>' +
+      '</div>' +
+      '<div class="mos-particles-capture" data-particle-capture data-capture-state="idle">' +
+        '<div class="mos-particles-capture-bar">' +
+          '<div class="mos-particles-capture-info">' +
+            '<span class="mos-particles-capture-state"><i aria-hidden="true"></i><b data-capture-status>开启互动</b></span>' +
+            '<small data-capture-sub>将请求摄像头权限</small>' +
+          '</div>' +
+          '<div class="mos-particles-capture-modes" data-capture-modes role="group" aria-label="选择互动捕捉方式">' +
+            '<button type="button" data-capture-mode="hand" title="开启手势互动（将请求摄像头权限）">手势</button>' +
+            '<button type="button" data-capture-mode="face" title="开启面部互动（将请求摄像头权限）">面部</button>' +
+            '<button type="button" data-capture-mode="fusion" title="开启手势 + 面部互动（将请求摄像头权限）">手势+面部</button>' +
+          '</div>' +
+          '<button type="button" class="mos-particles-capture-stop" data-capture-stop hidden>停止互动</button>' +
+        '</div>' +
       '</div>' +
     '</header>' +
 
@@ -1878,6 +2305,7 @@ function buildTemplate() {
 const UNIFORM_NAMES = [
   'uTime', 'uAspect', 'uSizePx', 'uMaxPoint', 'uDensity',
   'uPointer', 'uPointerPower', 'uClick', 'uClickAge', 'uPulse',
+  'uFace', 'uFacePower', 'uFaceOpen', 'uFaceSmile', 'uFaceBlink',
   'uCol0', 'uCol1', 'uCol2', 'uCol3', 'uBg0', 'uBg1', 'uBg2', 'uAccent',
   'uRes', 'uTex', 'uFade',
 ];
@@ -1939,8 +2367,30 @@ class ParticleLibrary {
     this.refs = null;
 
     this.pointer = { nx: 0.5, ny: 0.5, x: 0, y: 0, strength: 0, inside: false };
-    this.hand = { x: 0.5, y: 0.5, active: false, down: false };
-    this.click = { x: 0, y: 0, age: 99 };
+    // 0–2 只手；slot 0 为第一/主手，slot 1 为第二只手
+    this.hands = [
+      { x: 0.5, y: 0.5, active: false, down: false, prevDown: false },
+      { x: 0.5, y: 0.5, active: false, down: false, prevDown: false },
+    ];
+    this.hand2Smooth = { x: 0, y: 0, strength: 0 };
+    // 面部互动：归一化坐标 + 张嘴 / 微笑 / 眨眼 0..1
+    this.face = { x: 0.5, y: 0.5, active: false, open: 0, smile: 0, blink: 0 };
+    this.faceSmooth = { x: 0, y: 0, strength: 0, open: 0, smile: 0, blink: 0 };
+    this.click = { x: 0, y: 0, age: 99, power: 1 };
+    this.burstCount = 0;
+    this.lastBurstSource = null;
+    this.lastBurstAt = 0;
+    this._faceOpenLatch = false;
+    this._faceLastBurstAt = -1e9;
+    this._faceUIKey = '';
+    this._cursor2Key = '';
+    // 页面内互动捕捉状态（由主程序 setCaptureState 驱动）
+    this.captureActive = false;
+    this.captureMode = 'hand';
+    this.captureHands = -1;
+    this.captureFaces = -1;
+    this._capturePending = '';
+    this._captureKey = '';
 
     // 初始参数
     const opt = this.options;
@@ -1999,6 +2449,8 @@ class ParticleLibrary {
     this.refs = {
       canvas: this.canvas,
       cursor: q('.mos-particles-cursor'),
+      cursor2: q('.mos-particles-cursor-2'),
+      face: q('.mos-particles-face'),
       fps: q('[data-fps]'),
       count: q('[data-count]'),
       pauseBtn: q('[data-pause]'),
@@ -2012,6 +2464,12 @@ class ParticleLibrary {
       fallback: q('[data-fallback]'),
       fallbackText: q('[data-fallback-text]'),
       lost: q('[data-lost]'),
+      capture: q('[data-particle-capture]'),
+      captureStatus: q('[data-capture-status]'),
+      captureSub: q('[data-capture-sub]'),
+      captureModes: q('[data-capture-modes]'),
+      captureStop: q('[data-capture-stop]'),
+      captureModeButtons: Array.from(wrap.querySelectorAll('[data-capture-mode]')),
       fxButtons: Array.from(wrap.querySelectorAll('[data-effect]')),
       densityButtons: Array.from(wrap.querySelectorAll('[data-density]')),
       paletteButtons: Array.from(wrap.querySelectorAll('[data-palette]')),
@@ -2019,6 +2477,7 @@ class ParticleLibrary {
 
     this._wireUI();
     this._syncUI();
+    this._syncCaptureUI();
 
     const glOk = this._initGL();
     if (glOk) {
@@ -2039,6 +2498,11 @@ class ParticleLibrary {
   }
 
   get state() {
+    const hands = [];
+    for (let i = 0; i < 2; i++) {
+      const h = this.hands[i];
+      if (h.active) hands.push({ x: h.x, y: h.y, down: h.down });
+    }
     return {
       effect: this.effectId,
       density: this.density,
@@ -2051,6 +2515,26 @@ class ParticleLibrary {
       hidden: this.hidden,
       contextLost: this.contextLost,
       fallback: this.glFailed,
+      handActive: hands.length > 0,
+      handCount: hands.length,
+      hands,
+      faceActive: this.face.active,
+      faceOpen: this.face.open,
+      face: {
+        x: this.face.x,
+        y: this.face.y,
+        active: this.face.active,
+        open: this.face.open,
+        smile: this.face.smile,
+        blink: this.face.blink,
+      },
+      captureActive: this.captureActive,
+      captureMode: this.captureMode,
+      captureHands: this.captureHands,
+      captureFaces: this.captureFaces,
+      burstCount: this.burstCount,
+      lastBurstSource: this.lastBurstSource,
+      lastBurstAt: this.lastBurstAt,
     };
   }
 
@@ -2135,17 +2619,126 @@ class ParticleLibrary {
     const x = Number(input.x);
     const y = Number(input.y);
     const active = !!input.active && Number.isFinite(x) && Number.isFinite(y);
-    this.hand.active = active;
+    const h0 = this.hands[0];
+    h0.active = active;
     if (active) {
-      this.hand.x = clamp01(x);
-      this.hand.y = clamp01(y);
+      h0.x = clamp01(x);
+      h0.y = clamp01(y);
     }
-    const down = active && (input.down === true || input.pinch === true || input.trigger === true);
-    if (down && !this.hand.down && !this.paused && !this.hidden && this._canRender()) {
-      this._burstAtNormalized(this.hand.x, this.hand.y);
+    h0.down = active && (input.down === true || input.pinch === true || input.trigger === true);
+    if (!active) h0.prevDown = false;
+    // 单手机械接口：第二只手归零，保持旧语义
+    const h1 = this.hands[1];
+    h1.active = false;
+    h1.down = false;
+    h1.prevDown = false;
+    this._applyHands();
+    return true;
+  }
+
+  // 多手输入：0–2 只手，归一化画布坐标（y 向下）；第一只手为主手，第二只手为副吸引子
+  setHandsInput(list) {
+    if (this.destroyed || !Array.isArray(list)) return false;
+    for (let i = 0; i < 2; i++) {
+      const item = list[i];
+      const h = this.hands[i];
+      const x = Number(item && item.x);
+      const y = Number(item && item.y);
+      const active = !!(item && item.active && Number.isFinite(x) && Number.isFinite(y));
+      h.active = active;
+      if (active) {
+        h.x = clamp01(x);
+        h.y = clamp01(y);
+      }
+      h.down = active && (item.down === true || item.pinch === true || item.trigger === true);
+      if (!active) h.prevDown = false;
     }
-    this.hand.down = down;
-    this._updateCursorFromInput();
+    this._applyHands();
+    return true;
+  }
+
+  // 面部输入：归一化画布坐标 + 张嘴 / 微笑 / 眨眼 0..1；张嘴越过阈值触发冲击波（约 220ms 限频）
+  setFaceInput(input) {
+    if (this.destroyed) return false;
+    if (!input || typeof input !== 'object') return false;
+    const x = Number(input.x);
+    const y = Number(input.y);
+    const active = input.active === true && Number.isFinite(x) && Number.isFinite(y);
+    const f = this.face;
+    if (!active) {
+      f.active = false;
+      f.open = 0;
+      f.smile = 0;
+      f.blink = 0;
+      this.faceSmooth.strength = 0;
+      this.faceSmooth.open = 0;
+      this.faceSmooth.smile = 0;
+      this.faceSmooth.blink = 0;
+      this._faceOpenLatch = false;
+      this._updateFaceUI();
+      if (this.captureActive) this._syncCaptureUI();
+      return true;
+    }
+    f.x = clamp01(x);
+    f.y = clamp01(y);
+    f.active = true;
+    f.open = clamp01(Number.isFinite(Number(input.open)) ? Number(input.open) : 0);
+    f.smile = clamp01(Number.isFinite(Number(input.smile)) ? Number(input.smile) : 0);
+    f.blink = clamp01(Number.isFinite(Number(input.blink)) ? Number(input.blink) : 0);
+    const open = f.open;
+    const now = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+    const canBurst = !this.paused && !this.hidden && !this.contextLost && !this.glFailed && this._canRender();
+    // 滞后阈值：> 0.35 视为张嘴；< 0.22 才解除，避免临界抖动重复触发
+    const rising = open > FACE_OPEN_THRESHOLD && !this._faceOpenLatch;
+    if (open > FACE_OPEN_THRESHOLD) this._faceOpenLatch = true;
+    else if (open < FACE_OPEN_RESET) this._faceOpenLatch = false;
+    if (canBurst && open > FACE_OPEN_THRESHOLD) {
+      const periodic = this._faceOpenLatch && now - this._faceLastBurstAt >= FACE_BURST_INTERVAL;
+      if (rising || periodic) {
+        const power = 0.55 + 0.45 * clamp01((open - FACE_OPEN_THRESHOLD) / 0.55);
+        const wx = (f.x * 2 - 1) * this.aspect;
+        const wy = 1 - f.y * 2;
+        if (this._triggerBurstWorld(wx, wy, 'face', power)) {
+          this._faceLastBurstAt = now;
+        }
+      }
+    }
+    this._updateFaceUI();
+    if (this.captureActive) this._syncCaptureUI();
+    return true;
+  }
+
+  // 主程序在开始/停止摄像头、或手/脸数量变化时调用（约 5Hz 或变化时）
+  setCaptureState(st) {
+    if (this.destroyed || !st || typeof st !== 'object') return false;
+    const wasActive = this.captureActive;
+    const prevMode = this.captureMode;
+    this.captureActive = !!st.active;
+    const hc = Number(st.handCount);
+    const fc = Number(st.faceCount);
+    if (st.mode && CAPTURE_MODE_LABEL[st.mode]) {
+      this.captureMode = st.mode;
+    } else if (this.captureActive) {
+      // 主程序可能处于其它模式（如 body / idle）：按实际检测到的数量推断最接近的展示模式
+      const hn = Number.isFinite(hc) ? hc : 0;
+      const fn = Number.isFinite(fc) ? fc : 0;
+      if (hn > 0 && fn > 0) this.captureMode = 'fusion';
+      else if (fn > 0) this.captureMode = 'face';
+      else if (hn > 0) this.captureMode = 'hand';
+    }
+    this.captureHands = Number.isFinite(hc) ? Math.max(0, Math.min(2, Math.round(hc))) : -1;
+    this.captureFaces = Number.isFinite(fc) ? Math.max(0, Math.min(4, Math.round(fc))) : -1;
+    this._capturePending = '';
+    this._syncCaptureUI();
+    if (this.captureActive && !wasActive) {
+      this._status('互动捕捉已开启：' + CAPTURE_MODE_LABEL[this.captureMode], 'ok');
+    } else if (!this.captureActive && wasActive) {
+      // 摄像头互动停止后，清掉残留的手/脸输入与光环，避免“断线还挂在画面上”
+      this._clearInputs();
+      this._status('互动捕捉已停止', 'ok');
+    } else if (this.captureActive && prevMode !== this.captureMode) {
+      this._status('互动捕捉已切换：' + CAPTURE_MODE_LABEL[this.captureMode], 'ok');
+    }
     return true;
   }
 
@@ -2323,6 +2916,7 @@ class ParticleLibrary {
     st.setProperty('--mos-p-c2', rgbText(pal.colors[2]));
     this._syncSpeedUI();
     this._syncPauseUI();
+    this._syncCaptureUI();
   }
 
   _wireUI() {
@@ -2368,6 +2962,14 @@ class ParticleLibrary {
       this.setPalette(t.dataset.palette);
       return;
     }
+    if (t.dataset.captureMode) {
+      this._startCapture(t.dataset.captureMode);
+      return;
+    }
+    if (t.hasAttribute('data-capture-stop')) {
+      this._stopCapture();
+      return;
+    }
   }
 
   _onRootInput(e) {
@@ -2386,7 +2988,7 @@ class ParticleLibrary {
     this._setPointerFromEvent(e);
     if (e.cancelable) e.preventDefault();
     this._updateCursorFromInput();
-    this._burstAtNormalized(this.pointer.nx, this.pointer.ny);
+    this._burstAtNormalized(this.pointer.nx, this.pointer.ny, e.pointerType === 'mouse' ? 'mouse' : 'click', 1);
   }
 
   _onCanvasPointerMove(e) {
@@ -2424,16 +3026,211 @@ class ParticleLibrary {
     }
   }
 
+  /* ---------------------------- 内部：手 / 脸 / 捕捉面板 ---------------------------- */
+
+  _primaryHand() {
+    if (this.hands[0].active) return this.hands[0];
+    if (this.hands[1].active) return this.hands[1];
+    return null;
+  }
+
+  _secondaryHand() {
+    if (this.hands[0].active && this.hands[1].active) return this.hands[1];
+    return null;
+  }
+
+  _applyHands() {
+    for (let i = 0; i < 2; i++) {
+      const h = this.hands[i];
+      if (h.active && h.down && !h.prevDown) {
+        const wx = (h.x * 2 - 1) * this.aspect;
+        const wy = 1 - h.y * 2;
+        this._triggerBurstWorld(wx, wy, 'hand', 1);
+      }
+      h.prevDown = h.active ? h.down : false;
+    }
+    if (!this._secondaryHand()) this.hand2Smooth.strength = 0;
+    this._updateCursorFromInput();
+    if (this.captureActive || this._capturePending) this._syncCaptureUI();
+  }
+
+  _startCapture(mode) {
+    if (this.destroyed || this.captureActive || !CAPTURE_MODE_LABEL[mode]) return false;
+    if (this._capturePending === 'stop') return false;
+    const fn = this.options && this.options.onStartCapture;
+    if (typeof fn !== 'function') {
+      // 主程序尚未接入回调：保持 idle，不进入无法结束的 pending 状态
+      this._status('摄像头互动尚未接入，请由主程序提供 onStartCapture', 'warn');
+      return false;
+    }
+    this._capturePending = mode;
+    this._syncCaptureUI();
+    try {
+      fn(mode);
+    } catch (err) {
+      this._capturePending = '';
+      this._syncCaptureUI();
+      this._status('开启互动捕捉失败：' + (err && err.message ? err.message : String(err)), 'error');
+      return false;
+    }
+    return true;
+  }
+
+  _stopCapture() {
+    if (this.destroyed) return false;
+    const fn = this.options && this.options.onStopCapture;
+    if (typeof fn !== 'function') {
+      this._capturePending = '';
+      const was = this.captureActive;
+      this.captureActive = false;
+      this.captureHands = -1;
+      this.captureFaces = -1;
+      if (was) this._clearInputs();
+      this._syncCaptureUI();
+      return false;
+    }
+    this._capturePending = 'stop';
+    this._syncCaptureUI();
+    try {
+      fn();
+    } catch (err) {
+      this._capturePending = '';
+      this._syncCaptureUI();
+      this._status('停止互动捕捉失败：' + (err && err.message ? err.message : String(err)), 'error');
+      return false;
+    }
+    return true;
+  }
+
+  _syncCaptureUI() {
+    if (!this.refs || !this.refs.capture) return;
+    const refs = this.refs;
+    const active = this.captureActive;
+    const pending = this._capturePending;
+    const mode = this.captureMode;
+    const modeLabel = CAPTURE_MODE_LABEL[mode] || '手势';
+    let incHands = 0;
+    for (let i = 0; i < 2; i++) if (this.hands[i].active) incHands += 1;
+    const incFaces = this.face.active ? 1 : 0;
+    const hc = this.captureHands >= 0 ? this.captureHands : incHands;
+    const fc = this.captureFaces >= 0 ? this.captureFaces : incFaces;
+    let state = 'idle';
+    let statusText = '开启互动';
+    let subText = '将请求摄像头权限';
+    if (pending === 'stop') {
+      state = 'pending';
+      statusText = '正在停止互动…';
+      subText = '即将释放摄像头';
+    } else if (pending) {
+      state = 'pending';
+      statusText = '正在开启' + (CAPTURE_MODE_LABEL[pending] || '互动') + '…';
+      subText = '请允许使用摄像头';
+    } else if (active) {
+      state = 'active';
+      if (mode === 'face') statusText = modeLabel + ' · 脸 ' + fc;
+      else if (mode === 'fusion') statusText = modeLabel + ' · 手 ' + hc + ' / 脸 ' + fc;
+      else statusText = modeLabel + ' · 手 ' + hc;
+      subText = '捏合 / 张嘴试试';
+    }
+    const selected = pending && pending !== 'stop' ? pending : active ? mode : '';
+    const key = state + '|' + selected + '|' + statusText + '|' + subText;
+    if (key === this._captureKey) return;
+    this._captureKey = key;
+    refs.capture.dataset.captureState = state;
+    refs.capture.dataset.mode = state === 'active' ? mode : pending && pending !== 'stop' ? pending : '';
+    refs.capture.classList.toggle('is-active', state === 'active');
+    refs.capture.classList.toggle('is-pending', state === 'pending');
+    if (refs.captureStatus) refs.captureStatus.textContent = statusText;
+    if (refs.captureSub) refs.captureSub.textContent = subText;
+    if (refs.captureModes) refs.captureModes.hidden = state !== 'idle';
+    if (refs.captureStop) refs.captureStop.hidden = state !== 'active';
+    for (const b of refs.captureModeButtons) {
+      const on = b.dataset.captureMode === selected;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+
+  _updateFaceUI() {
+    if (!this.refs || !this.refs.face || !this.canvas) return;
+    const el = this.refs.face;
+    const f = this.face;
+    if (!f.active) {
+      if (this._faceUIKey !== 'off') {
+        this._faceUIKey = 'off';
+        el.classList.remove('is-on', 'is-open', 'is-smile', 'is-blink');
+        el.style.removeProperty('--open');
+        el.style.removeProperty('--smile');
+        el.style.removeProperty('--blink');
+      }
+      return;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    const key = 'on|' + Math.round(f.x * 1000) + '|' + Math.round(f.y * 1000) + '|' + Math.round(rect.width) + '|' + Math.round(rect.height) + '|' + f.open.toFixed(2) + '|' + f.smile.toFixed(2) + '|' + f.blink.toFixed(2);
+    if (key === this._faceUIKey) return;
+    this._faceUIKey = key;
+    el.style.transform = 'translate3d(' + (f.x * rect.width).toFixed(1) + 'px, ' + (f.y * rect.height).toFixed(1) + 'px, 0)';
+    el.style.setProperty('--open', f.open.toFixed(3));
+    el.style.setProperty('--smile', f.smile.toFixed(3));
+    el.style.setProperty('--blink', f.blink.toFixed(3));
+    el.classList.add('is-on');
+    el.classList.toggle('is-open', f.open > FACE_OPEN_THRESHOLD);
+    el.classList.toggle('is-smile', f.smile > 0.35);
+    el.classList.toggle('is-blink', f.blink > 0.5);
+  }
+
+  _pulseFaceRing() {
+    const el = this.refs && this.refs.face;
+    if (!el) return;
+    el.classList.remove('is-burst');
+    // 强制重排以重新触发一次性动画；只在张嘴爆发时调用（已限频）
+    void el.offsetWidth;
+    el.classList.add('is-burst');
+  }
+
+  _pulseCursorDot() {
+    const ring = this.refs && this.refs.cursor;
+    if (!ring) return;
+    ring.classList.remove('is-burst');
+    void ring.offsetWidth;
+    ring.classList.add('is-burst');
+  }
+
+  _clearInputs() {
+    for (let i = 0; i < 2; i++) {
+      const h = this.hands[i];
+      h.active = false;
+      h.down = false;
+      h.prevDown = false;
+    }
+    this.hand2Smooth.strength = 0;
+    this.face.active = false;
+    this.face.open = 0;
+    this.face.smile = 0;
+    this.face.blink = 0;
+    this.faceSmooth.strength = 0;
+    this.faceSmooth.open = 0;
+    this.faceSmooth.smile = 0;
+    this.faceSmooth.blink = 0;
+    this._faceOpenLatch = false;
+    this._updateCursorFromInput();
+    this._updateFaceUI();
+  }
+
   _updateCursorFromInput() {
     if (!this.refs || !this.refs.cursor || !this.canvas) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const prim = this._primaryHand();
+    const sec = this._secondaryHand();
+    // 主环：手 > 鼠标 / 触摸
     const ring = this.refs.cursor;
     let nx = 0;
     let ny = 0;
     let active = false;
     let source = '';
-    if (this.hand.active) {
-      nx = this.hand.x;
-      ny = this.hand.y;
+    if (prim) {
+      nx = prim.x;
+      ny = prim.y;
       active = true;
       source = 'hand';
     } else if (this.pointer.inside) {
@@ -2448,25 +3245,40 @@ class ParticleLibrary {
         ring.classList.remove('is-on');
         ring.classList.remove('is-hand');
       }
-      return;
+    } else {
+      const key = source + '|' + Math.round(nx * 1000) + '|' + Math.round(ny * 1000) + '|' + Math.round(rect.width) + '|' + Math.round(rect.height);
+      if (key !== this._cursorKey) {
+        this._cursorKey = key;
+        ring.style.transform = 'translate3d(' + (nx * rect.width).toFixed(1) + 'px, ' + (ny * rect.height).toFixed(1) + 'px, 0)';
+        ring.classList.add('is-on');
+        ring.classList.toggle('is-hand', source === 'hand');
+      }
     }
-    const rect = this.canvas.getBoundingClientRect();
-    const key = source + '|' + Math.round(nx * 1000) + '|' + Math.round(ny * 1000) + '|' + Math.round(rect.width) + '|' + Math.round(rect.height);
-    if (key === this._cursorKey) return;
-    this._cursorKey = key;
-    ring.style.transform = 'translate3d(' + (nx * rect.width).toFixed(1) + 'px, ' + (ny * rect.height).toFixed(1) + 'px, 0)';
-    ring.classList.add('is-on');
-    ring.classList.toggle('is-hand', source === 'hand');
+    // 第二只手：副光环
+    const ring2 = this.refs.cursor2;
+    if (!ring2) return;
+    if (sec) {
+      const key2 = 'on|' + Math.round(sec.x * 1000) + '|' + Math.round(sec.y * 1000) + '|' + Math.round(rect.width) + '|' + Math.round(rect.height);
+      if (key2 !== this._cursor2Key) {
+        this._cursor2Key = key2;
+        ring2.style.transform = 'translate3d(' + (sec.x * rect.width).toFixed(1) + 'px, ' + (sec.y * rect.height).toFixed(1) + 'px, 0)';
+        ring2.classList.add('is-on');
+      }
+    } else if (this._cursor2Key !== 'off') {
+      this._cursor2Key = 'off';
+      ring2.classList.remove('is-on');
+    }
   }
 
   _updatePointer(rawDt) {
     const p = this.pointer;
+    const prim = this._primaryHand();
     let nx = 0;
     let ny = 0;
     let active = false;
-    if (this.hand.active) {
-      nx = this.hand.x;
-      ny = this.hand.y;
+    if (prim) {
+      nx = prim.x;
+      ny = prim.y;
       active = true;
     } else if (p.inside) {
       nx = p.nx;
@@ -2489,23 +3301,79 @@ class ParticleLibrary {
       p.strength *= Math.exp(-rawDt * 7);
       if (p.strength < 0.002) p.strength = 0;
     }
+
+    // 第二只手：副吸引子（两只手同时活跃时）
+    const h2 = this.hand2Smooth;
+    const sec = this._secondaryHand();
+    if (sec) {
+      const x2 = (sec.x * 2 - 1) * this.aspect;
+      const y2 = 1 - sec.y * 2;
+      if (h2.strength < 0.02) {
+        h2.x = x2;
+        h2.y = y2;
+      } else {
+        const kh = 1 - Math.exp(-rawDt * 12);
+        h2.x += (x2 - h2.x) * kh;
+        h2.y += (y2 - h2.y) * kh;
+      }
+      h2.strength += (1 - h2.strength) * Math.min(1, rawDt * 8);
+    } else {
+      h2.strength *= Math.exp(-rawDt * 9);
+      if (h2.strength < 0.002) h2.strength = 0;
+    }
+
+    // 面部：位置 / 强度平滑；open / smile / blink 平滑后交给着色器与粒子
+    const f = this.face;
+    const fs = this.faceSmooth;
+    if (f.active) {
+      const fx = (f.x * 2 - 1) * this.aspect;
+      const fy = 1 - f.y * 2;
+      if (fs.strength < 0.02) {
+        fs.x = fx;
+        fs.y = fy;
+      } else {
+        const kf = 1 - Math.exp(-rawDt * 13);
+        fs.x += (fx - fs.x) * kf;
+        fs.y += (fy - fs.y) * kf;
+      }
+      fs.strength += (1 - fs.strength) * Math.min(1, rawDt * 7);
+    } else {
+      fs.strength *= Math.exp(-rawDt * 8);
+      if (fs.strength < 0.002) fs.strength = 0;
+    }
+    const ks = Math.min(1, rawDt * 9);
+    fs.open += ((f.active ? f.open : 0) - fs.open) * ks;
+    fs.smile += ((f.active ? f.smile : 0) - fs.smile) * ks;
+    fs.blink += ((f.active ? f.blink : 0) - fs.blink) * ks;
   }
 
-  _burstAtNormalized(nx, ny) {
-    if (this.destroyed || this.paused || this.hidden || !this._canRender()) return;
-    const x = (clamp01(nx) * 2 - 1) * this.aspect;
-    const y = 1 - clamp01(ny) * 2;
+  _triggerBurstWorld(x, y, source, power) {
+    if (this.destroyed || this.paused || this.hidden || !this._canRender()) return false;
+    const pw = power == null ? 1 : Math.max(0.1, Math.min(1.6, Number(power) || 1));
+    this.burstCount += 1;
+    this.lastBurstSource = source || 'click';
+    this.lastBurstAt = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
     this.click.x = x;
     this.click.y = y;
     this.click.age = 0;
+    this.click.power = pw;
     const burst = FX[this.effectId].burst;
     if (typeof burst === 'function') {
       try {
-        burst(this.fx, x, y);
+        burst(this.fx, x, y, pw);
       } catch (err) {
         this._fatal(err);
       }
     }
+    if (this.lastBurstSource === 'face') this._pulseFaceRing();
+    else this._pulseCursorDot();
+    return true;
+  }
+
+  _burstAtNormalized(nx, ny, source, power) {
+    const x = (clamp01(nx) * 2 - 1) * this.aspect;
+    const y = 1 - clamp01(ny) * 2;
+    return this._triggerBurstWorld(x, y, source || 'click', power == null ? 1 : power);
   }
 
   /* ---------------------------- 内部：GL 生命周期 ---------------------------- */
@@ -2836,7 +3704,12 @@ class ParticleLibrary {
     if (L.uPointerPower) gl.uniform1f(L.uPointerPower, this.pointer.strength);
     if (L.uClick) gl.uniform2f(L.uClick, this.click.x, this.click.y);
     if (L.uClickAge) gl.uniform1f(L.uClickAge, this.click.age);
-    if (L.uPulse) gl.uniform1f(L.uPulse, Math.exp(-this.click.age * 3.2));
+    if (L.uPulse) gl.uniform1f(L.uPulse, (this.click.power == null ? 1 : this.click.power) * Math.exp(-this.click.age * 3.2));
+    if (L.uFace) gl.uniform2f(L.uFace, this.faceSmooth.x, this.faceSmooth.y);
+    if (L.uFacePower) gl.uniform1f(L.uFacePower, this.faceSmooth.strength);
+    if (L.uFaceOpen) gl.uniform1f(L.uFaceOpen, this.faceSmooth.open);
+    if (L.uFaceSmile) gl.uniform1f(L.uFaceSmile, this.faceSmooth.smile);
+    if (L.uFaceBlink) gl.uniform1f(L.uFaceBlink, this.faceSmooth.blink);
     if (L.uCol0) gl.uniform3f(L.uCol0, c[0][0], c[0][1], c[0][2]);
     if (L.uCol1) gl.uniform3f(L.uCol1, c[1][0], c[1][1], c[1][2]);
     if (L.uCol2) gl.uniform3f(L.uCol2, c[2][0], c[2][1], c[2][2]);
@@ -3014,7 +3887,7 @@ class ParticleLibrary {
       this.time += dt;
       if (this.click.age < 90) this.click.age = Math.min(90, this.click.age + dt);
       this._updatePointer(rawDt);
-      FX[this.effectId].update(this.fx, dt, this.time, this.pointer, this.click);
+      FX[this.effectId].update(this.fx, dt, this.time, this.pointer, this.click, this.faceSmooth, this.hand2Smooth);
       this._uploadFrame();
       this._draw(dt);
       this._tickStats(rawDt);
@@ -3040,7 +3913,7 @@ class ParticleLibrary {
   _renderOnce() {
     if (!this._canRender() || !(this.cssW > 2 && this.cssH > 2)) return;
     try {
-      FX[this.effectId].update(this.fx, 0, this.time, this.pointer, this.click);
+      FX[this.effectId].update(this.fx, 0, this.time, this.pointer, this.click, this.faceSmooth, this.hand2Smooth);
       this._uploadFrame();
       this._draw(0);
       this._syncStatsUI();
@@ -3084,6 +3957,12 @@ class ParticleLibrary {
       this.canvas.height = bh;
     }
     if (this.fx) this.fx.aspect = this.aspect;
+    // 尺寸变化后重新定位指针 / 面部光环
+    this._cursorKey = '';
+    this._cursor2Key = '';
+    this._faceUIKey = '';
+    this._updateCursorFromInput();
+    this._updateFaceUI();
     if (this.gl && !this.contextLost && !this.glFailed) {
       try { glSafeViewport(this.gl, this.canvas.width, this.canvas.height); } catch (err) { /* ignore */ }
     }

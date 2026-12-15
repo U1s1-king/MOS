@@ -10,7 +10,8 @@ out/
 _osf.json
 
 # test artifacts and local media (not shipped; see docs/OPEN_SOURCE.md)
-test/shots/
+test/shots/*
+!test/shots/.gitkeep
 test/assets/
 
 # Live2D proprietary runtime + frameworks are supplied locally (see docs/LIVE2D_SETUP.md)

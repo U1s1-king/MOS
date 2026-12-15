@@ -132,6 +132,188 @@
   animation: mos-particles-spin 10s linear infinite;
 }
 
+/* 交互爆发时的中心点弹跳 */
+.mos-particles-cursor.is-burst > span {
+  animation: mos-particles-dot-pop 0.38s ease-out;
+}
+
+@keyframes mos-particles-dot-pop {
+  0% { transform: scale(2.6); opacity: 0.45; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* 第二只手：更小的虚线副光环 */
+.mos-particles-cursor.mos-particles-cursor-2 {
+  z-index: 4;
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
+  border-style: dashed;
+  border-color: rgba(255, 238, 244, 0.5);
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 64%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 0 18px 2px var(--mos-p-accent-soft);
+}
+
+.mos-particles-cursor.mos-particles-cursor-2 > span {
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  box-shadow: 0 0 9px 2px var(--mos-p-accent);
+}
+
+.mos-particles-cursor.mos-particles-cursor-2.is-on {
+  opacity: 0.68;
+}
+
+/* 面部互动光环：暖粉描边 + 会随张嘴张大的“嘴” + 微笑暖金脸颊 */
+.mos-particles-face {
+  --open: 0;
+  --smile: 0;
+  --blink: 0;
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  width: 104px;
+  height: 104px;
+  margin: -52px 0 0 -52px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+  will-change: transform, opacity;
+}
+
+.mos-particles-face.is-on {
+  opacity: 1;
+}
+
+.mos-particles-face::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 219, 233, 0.2) 0%, rgba(255, 157, 191, 0) 68%);
+  pointer-events: none;
+}
+
+.mos-particles-face-pulse {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 240, 246, 0.5) 0%, rgba(255, 157, 191, 0) 68%);
+}
+
+.mos-particles-face-glow {
+  position: absolute;
+  inset: -18px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 210, 168, 0.5) 0%, rgba(255, 172, 202, 0.32) 40%, rgba(255, 157, 191, 0) 68%);
+  opacity: calc(0.32 + var(--open) * 0.52);
+  transform: scale(calc(0.88 + var(--open) * 0.34));
+  transition: opacity 0.18s ease, transform 0.18s ease, background 0.25s ease;
+}
+
+.mos-particles-face.is-smile .mos-particles-face-glow {
+  background: radial-gradient(circle, rgba(255, 228, 172, 0.62) 0%, rgba(255, 192, 166, 0.36) 42%, rgba(255, 157, 191, 0) 70%);
+}
+
+.mos-particles-face.is-burst .mos-particles-face-pulse {
+  animation: mos-particles-face-pop 0.52s ease-out;
+}
+
+@keyframes mos-particles-face-pop {
+  0% { opacity: 0.95; transform: scale(0.55); }
+  100% { opacity: 0; transform: scale(1.6); }
+}
+
+.mos-particles-face-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 232, 240, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  transform: scale(calc(1 + var(--open) * 0.16));
+  transition: border-color 0.25s ease, transform 0.18s ease, opacity 0.18s ease;
+}
+
+.mos-particles-face-ring::before {
+  content: "";
+  position: absolute;
+  inset: 11px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 236, 243, 0.34);
+  animation: mos-particles-spin 14s linear infinite;
+}
+
+.mos-particles-face.is-smile .mos-particles-face-ring {
+  border-color: rgba(255, 230, 190, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.mos-particles-face.is-blink .mos-particles-face-ring {
+  opacity: 0.58;
+}
+
+.mos-particles-face-core {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 12px 3px rgba(255, 190, 214, 0.9);
+  opacity: calc(0.55 + var(--blink) * 0.45);
+  transition: opacity 0.15s ease;
+}
+
+.mos-particles-face-mouth {
+  position: absolute;
+  left: 50%;
+  top: 62px;
+  width: calc(14px + var(--open) * 16px);
+  height: calc(3px + var(--open) * 15px);
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 246, 249, 0.94), rgba(255, 214, 228, 0.74));
+  box-shadow: 0 0 12px 2px rgba(255, 157, 191, 0.42);
+  transition: width 0.14s ease, height 0.14s ease, background 0.2s ease;
+}
+
+.mos-particles-face.is-smile .mos-particles-face-mouth {
+  background: linear-gradient(180deg, rgba(255, 250, 236, 0.96), rgba(255, 216, 166, 0.82));
+}
+
+.mos-particles-face-cheek {
+  position: absolute;
+  top: 57px;
+  width: 17px;
+  height: 9px;
+  border-radius: 50%;
+  opacity: 0;
+  background: radial-gradient(circle, rgba(255, 196, 170, 0.9) 0%, rgba(255, 170, 160, 0) 72%);
+  transition: opacity 0.22s ease;
+}
+
+.mos-particles-face-cheek-l {
+  left: 14px;
+}
+
+.mos-particles-face-cheek-r {
+  right: 14px;
+}
+
+.mos-particles-face.is-smile .mos-particles-face-cheek {
+  opacity: 0.9;
+}
+
 /* ---------------------------- 顶部：标题与实时数据 ---------------------------- */
 
 .mos-particles-top {
@@ -143,7 +325,9 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
+  row-gap: 8px;
   padding: 22px 24px 0;
   pointer-events: none;
 }
@@ -311,6 +495,160 @@
 
 .mos-particles.is-paused .mos-particles-icon-play {
   display: block;
+}
+
+/* ---------------------------- 页面内互动捕捉控制 ---------------------------- */
+
+.mos-particles-capture {
+  flex: 0 0 100%;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.mos-particles-capture-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-width: 100%;
+  padding: 5px 6px 5px 11px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 224, 236, 0.22);
+  background: var(--mos-p-glass);
+  backdrop-filter: blur(18px) saturate(1.32);
+  -webkit-backdrop-filter: blur(18px) saturate(1.32);
+  box-shadow:
+    0 16px 34px -22px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+
+.mos-particles-capture-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.mos-particles-capture-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #fff7fa;
+  white-space: nowrap;
+}
+
+.mos-particles-capture-state > i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mos-p-accent);
+  box-shadow: 0 0 10px 2px var(--mos-p-accent-soft);
+}
+
+.mos-particles-capture-info small {
+  font-family: var(--mono, "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  color: var(--mos-p-faint);
+  white-space: nowrap;
+}
+
+.mos-particles-capture-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 224, 236, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mos-particles-capture-modes button {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 236, 243, 0.72);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.mos-particles-capture-modes button:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.mos-particles-capture-modes button.is-active {
+  background: linear-gradient(140deg, var(--mos-p-c0), var(--mos-p-c1) 55%, var(--mos-p-c2));
+  color: #371223;
+  font-weight: 600;
+}
+
+.mos-particles-capture-stop {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 190, 210, 0.45);
+  background: linear-gradient(150deg, rgba(255, 157, 191, 0.32), rgba(255, 100, 140, 0.22));
+  color: #fff7fa;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+
+.mos-particles-capture-stop:hover {
+  border-color: rgba(255, 210, 226, 0.7);
+  background: linear-gradient(150deg, rgba(255, 157, 191, 0.44), rgba(255, 100, 140, 0.3));
+}
+
+.mos-particles-capture-stop:active {
+  transform: translateY(1px);
+}
+
+.mos-particles-capture[data-capture-state="active"] .mos-particles-capture-bar {
+  border-color: rgba(255, 196, 216, 0.5);
+  box-shadow:
+    0 16px 34px -22px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 22px -6px var(--mos-p-accent);
+}
+
+.mos-particles-capture[data-capture-state="active"] .mos-particles-capture-state > i {
+  background: #7dffc8;
+  box-shadow: 0 0 10px 3px rgba(125, 255, 200, 0.55);
+  animation: mos-particles-capture-pulse 1.6s ease-in-out infinite;
+}
+
+.mos-particles-capture[data-capture-state="pending"] .mos-particles-capture-state > i {
+  background: #ffd58a;
+  box-shadow: 0 0 10px 3px rgba(255, 213, 138, 0.5);
+  animation: mos-particles-capture-pulse 1s ease-in-out infinite;
+}
+
+@keyframes mos-particles-capture-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* OBS 透明输出时隐藏互动捕捉控件 */
+body.obs-mode .mos-particles-capture {
+  display: none !important;
 }
 
 /* ---------------------------- 底部：提示 + 控制坞 ---------------------------- */
@@ -637,6 +975,7 @@
 .mos-particles.is-fallback .mos-particles-canvas,
 .mos-particles.is-fallback .mos-particles-vignette,
 .mos-particles.is-fallback .mos-particles-cursor,
+.mos-particles.is-fallback .mos-particles-face,
 .mos-particles.is-fallback .mos-particles-top,
 .mos-particles.is-fallback .mos-particles-bottom {
   display: none;
@@ -762,7 +1101,7 @@
   }
 
   .mos-particles-heading {
-    max-width: 55%;
+    max-width: 46%;
   }
 
   .mos-particles-eyebrow {
@@ -799,12 +1138,12 @@
   }
 
   .mos-particles-hud {
-    gap: 5px;
+    gap: 4px;
   }
 
   .mos-particles-stat {
-    min-width: 46px;
-    padding: 6px 8px;
+    min-width: 42px;
+    padding: 6px 7px;
     border-radius: 11px;
   }
 
@@ -819,10 +1158,72 @@
 
   .mos-particles-pause {
     height: 42px;
-    padding: 0 10px;
+    padding: 0 9px;
     gap: 5px;
     border-radius: 11px;
     font-size: 11px;
+  }
+
+  .mos-particles-capture {
+    justify-content: stretch;
+  }
+
+  .mos-particles-capture-bar {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    gap: 5px 6px;
+    padding: 5px 7px 5px 10px;
+    border-radius: 13px;
+  }
+
+  .mos-particles-capture-state {
+    gap: 5px;
+    font-size: 11px;
+  }
+
+  .mos-particles-capture-info small {
+    font-size: 8px;
+  }
+
+  .mos-particles-capture-modes {
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .mos-particles-capture-modes button {
+    height: 24px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  .mos-particles-capture-stop {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 10.5px;
+  }
+
+  .mos-particles-face {
+    width: 86px;
+    height: 86px;
+    margin: -43px 0 0 -43px;
+  }
+
+  .mos-particles-face-mouth {
+    top: 51px;
+  }
+
+  .mos-particles-face-cheek {
+    top: 47px;
+    width: 14px;
+    height: 8px;
+  }
+
+  .mos-particles-face-cheek-l {
+    left: 11px;
+  }
+
+  .mos-particles-face-cheek-r {
+    right: 11px;
   }
 
   .mos-particles-bottom {
@@ -939,7 +1340,7 @@
 
 @container mos-particles (max-width: 440px) {
   .mos-particles-heading {
-    max-width: 52%;
+    max-width: 45%;
   }
 
   .mos-particles-title {
@@ -963,6 +1364,20 @@
     padding: 0 9px;
     gap: 4px;
   }
+
+  .mos-particles-capture-bar {
+    gap: 4px 5px;
+    padding: 4px 6px 4px 9px;
+  }
+
+  .mos-particles-capture-modes button {
+    padding: 0 6px;
+    font-size: 10px;
+  }
+
+  .mos-particles-capture-stop {
+    padding: 0 8px;
+  }
 }
 
 /* 视口级：容器圆角与矮屏收紧 */
@@ -980,20 +1395,81 @@
 
 @media (max-height: 640px) {
   .mos-particles-top {
+    flex-wrap: nowrap;
+    align-items: center;
+    row-gap: 5px;
     padding-top: 10px;
   }
 
   .mos-particles-eyebrow {
-    font-size: 8.5px;
+    display: none;
   }
 
   .mos-particles-title {
-    font-size: 26px;
+    font-size: 24px;
+  }
+
+  .mos-particles-heading {
+    flex: 1 1 auto;
+    max-width: none;
+    min-width: 0;
   }
 
   .mos-particles-desc,
   .mos-particles-hint {
     display: none;
+  }
+
+  .mos-particles-capture-bar {
+    gap: 4px 6px;
+    padding: 4px 6px 4px 9px;
+  }
+
+  .mos-particles-capture {
+    flex: 0 0 auto;
+    width: auto;
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+
+  .mos-particles-capture-info small {
+    display: none;
+  }
+
+  .mos-particles-capture-modes button {
+    height: 22px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  .mos-particles-capture-stop {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 10.5px;
+  }
+
+  .mos-particles-face {
+    width: 84px;
+    height: 84px;
+    margin: -42px 0 0 -42px;
+  }
+
+  .mos-particles-face-mouth {
+    top: 50px;
+  }
+
+  .mos-particles-face-cheek {
+    top: 46px;
+    width: 14px;
+    height: 8px;
+  }
+
+  .mos-particles-face-cheek-l {
+    left: 10px;
+  }
+
+  .mos-particles-face-cheek-r {
+    right: 10px;
   }
 
   .mos-particles-bottom {
@@ -1035,7 +1511,18 @@
   }
 
   .mos-particles-cursor.is-hand::after,
-  .mos-particles-spinner {
+  .mos-particles-spinner,
+  .mos-particles-capture-state > i,
+  .mos-particles-face-ring::before {
     animation-duration: 3s;
+  }
+
+  .mos-particles-capture-state > i {
+    animation: none;
+  }
+
+  .mos-particles-face.is-burst .mos-particles-face-pulse,
+  .mos-particles-cursor.is-burst > span {
+    animation: none;
   }
 }

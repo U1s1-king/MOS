@@ -48,7 +48,10 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
 - 手机无线摄像头：`remote-camera.mjs`（服务 / HTTPS / 二维码 / 信令 / WebRTC / 前后摄 / 断线 /
   超时 / 降级，需 4173 + 4174 服务与假摄像头 `hand2.y4m`）、`remote-ui.mjs`（真实 UI 流程：
   选择 → 配对弹窗 → 手机页 → 开始捕捉 → 手机断开 → 取消）
-- 粒子库：`particles.mjs`（懒加载、6 种效果、密度 / 暂停、离开销毁、再次进入）
+- 粒子库：`particles.mjs`（懒加载、6 种效果、密度 / 暂停、离开销毁、再次进入）、
+  `particles-capture.mjs`（手 / 脸互动：合成输入驱动 6 种效果爆发、最多两只手、面部光环 /
+  张嘴 / 微笑；粒子页内“开启互动”按钮 → 假摄像头 fusion → 手脸计数 / 停止互动；需要
+  `test/assets/fusion.y4m`）
 - 仓库：`no-emoji.mjs`
 
 测试产生的截图 / 日志写入 `test/shots/` 与仓库根目录日志，均已被忽略。

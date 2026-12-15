@@ -217,6 +217,11 @@ let live2dLoaded = false;
 let particleLib = null;
 let particleLoadPromise = null;
 let particleToken = 0;
+// 粒子互动输入：手势 / 面部 → 粒子库；capture 状态给粒子页的“开启互动”控件
+const particleInput = {
+  hands: [], face: null, capture: { active: false, mode: IDLE_MODE, handCount: 0, faceCount: 0 },
+  down: new Map(), lastPushAt: 0,
+};
 
 // 跨程序按键桥默认开启：静态服务会自动拉起 bridge/server.mjs；用 ?bridge=0 可关闭
 const bridge = { enabled: params.get('bridge') !== '0', connected: false, ws: null, timer: 0, retries: 0 };
@@ -646,6 +651,7 @@ function onVisionResult(msg) {
     resultSeen = true;
     visionResultCount++;
     processControls(lastResultAt);
+    if (pageIndex === PARTICLES_PAGE) pushParticleInputs(lastResultAt);
     adaptInterval(lastResultAt, msg);
   }
 }
@@ -1578,6 +1584,7 @@ async function activateMode(mode) {
   visionStallWarned = false;
   syncModeUI();
   syncVideoClass();
+  pushParticleInputs(performance.now(), true);
   hideOnboard();
   setStatus(`正在加载${MODE_LABEL[mode]}模型…`, 'busy');
   await loadFeature(mode);
@@ -1637,6 +1644,7 @@ function stopCapture(hide = true) {
   resetSystemMouse();
   syncModeUI();
   syncVideoClass();
+  pushParticleInputs(performance.now(), true);
   if (hide) hideOnboard();
   setStatus('未开启捕捉 · 在右侧选择一种捕捉模式');
   if (state.page === LIVE2D_PAGE) ensureLive2D();
@@ -1883,8 +1891,11 @@ async function ensureParticleLibrary() {
       if (!root) return null;
       particleLib = mod.mountParticleLibrary(root, {
         onStatus: (text, cls = '') => { if (text) setStatus(text, cls === 'error' ? 'error' : 'ok'); },
+        onStartCapture: (mode) => { void startParticleCapture(mode); },
+        onStopCapture: () => { stopCapture(false); pushParticleInputs(performance.now(), true); },
       });
       setStatus('粒子库：已加载（离开页面自动释放）', 'ok');
+      pushParticleInputs(performance.now(), true);
       return particleLib;
     } catch (err) {
       console.error('[particles] load failed', err);
@@ -1900,12 +1911,128 @@ async function ensureParticleLibrary() {
 function destroyParticleLibrary() {
   particleToken++;
   particleLoadPromise = null;
+  particleInput.hands = [];
+  particleInput.face = null;
+  particleInput.capture = { active: false, mode: IDLE_MODE, handCount: 0, faceCount: 0 };
+  particleInput.down.clear();
   if (particleLib) {
     try { particleLib.destroy(); } catch (err) { console.warn('[particles] destroy failed', err); }
     particleLib = null;
   }
   const root = $('particleRoot');
   if (root && root.childElementCount) root.innerHTML = '';
+}
+
+/* ============================================================
+ *  粒子互动：把当前手势 / 面部映射到粒子画布
+ *  - 手：食指指尖（最多两只手，指向手优先）→ 粒子指针；捏合 → 爆发
+ *  - 脸：鼻尖（叠加头部左右偏移）→ 柔光吸引；张嘴 → 爆发 / 能量；微笑 / 眨眼 → 细节
+ *  - 坐标：归一化到粒子画布；跟随镜像开关；不显示摄像头画面
+ * ============================================================ */
+function particleHandPointers() {
+  const list = (state.mode === 'hand' || state.mode === 'fusion') ? (activeHands || []) : [];
+  if (!list.length) {
+    particleInput.down.clear();
+    return [];
+  }
+  // 指向手优先，其余按顺序补足；最多两只
+  const ordered = list.slice().sort((a, b) => (pointerHandPointing(b) ? 1 : 0) - (pointerHandPointing(a) ? 1 : 0));
+  const out = [];
+  const used = new Set();
+  for (const hand of ordered) {
+    const tip = hand && hand.landmarks && hand.landmarks[8];
+    if (!tip) continue;
+    const key = String(hand.key != null ? hand.key : `h${out.length}`);
+    if (out.length >= 2) break;
+    let x = state.mirror ? 1 - tip.x : tip.x;
+    let y = tip.y;
+    x = clamp(x, 0, 1);
+    y = clamp(y, 0, 1);
+    const pinch = typeof hand.pinch === 'number' ? hand.pinch : 1;
+    const prev = particleInput.down.get(key) || false;
+    // 捏合滞回：避免阈值抖动在一次捏合中产生多次爆发
+    const held = prev ? pinch < 0.46 : pinch < 0.26;
+    particleInput.down.set(key, held);
+    used.add(key);
+    out.push({ x, y, active: true, down: held });
+  }
+  for (const key of Array.from(particleInput.down.keys())) {
+    if (!used.has(key)) particleInput.down.delete(key);
+  }
+  return out;
+}
+
+function particleFaceInput() {
+  const inactive = { x: 0.5, y: 0.5, active: false, open: 0, smile: 0, blink: 0 };
+  if (!(state.mode === 'face' || state.mode === 'fusion')) return inactive;
+  const face = activeFaces && activeFaces[0];
+  if (!face) return inactive;
+  const lm = face.landmarks;
+  let nx = 0.5;
+  let ny = 0.44;
+  if (lm && lm[1] && Number.isFinite(lm[1].x)) {
+    nx = lm[1].x;
+    ny = lm[1].y;
+  } else if (lm && lm.length) {
+    let sx = 0;
+    let sy = 0;
+    let n = 0;
+    for (let i = 0; i < lm.length; i += 16) {
+      const p = lm[i];
+      if (p && Number.isFinite(p.x)) { sx += p.x; sy += p.y; n++; }
+    }
+    if (n) { nx = sx / n; ny = sy / n; }
+  }
+  // 鼻尖位置叠加头部左右偏移，转头时粒子光点也会跟着动
+  try { nx = clamp(nx + computeHeadYaw(face) * 0.06, 0, 1); } catch {}
+  const x = state.mirror ? 1 - nx : nx;
+  const y = clamp(ny, 0, 1);
+  const fm = faceMetrics(face);
+  return {
+    x, y, active: true,
+    open: clamp(fm.jaw, 0, 1),
+    smile: clamp(fm.smile, 0, 1),
+    blink: clamp(fm.blink, 0, 1),
+  };
+}
+
+function pushParticleInputs(now = performance.now(), force = false) {
+  if (!particleLib || pageIndex !== PARTICLES_PAGE || state.obs) return;
+  if (!force && now - particleInput.lastPushAt < 12) return;
+  const hands = particleHandPointers();
+  const face = particleFaceInput();
+  const handCount = (state.mode === 'hand' || state.mode === 'fusion') ? (activeHands || []).length : 0;
+  const faceCount = (state.mode === 'face' || state.mode === 'fusion') ? (activeFaces || []).length : 0;
+  const capture = { active: !!state.camera, mode: state.mode, handCount, faceCount };
+  particleInput.hands = hands;
+  particleInput.face = face;
+  particleInput.capture = capture;
+  particleInput.lastPushAt = now;
+  try {
+    if (typeof particleLib.setHandsInput === 'function') particleLib.setHandsInput(hands);
+    else if (typeof particleLib.setHandInput === 'function') particleLib.setHandInput(hands[0] || { active: false });
+    if (typeof particleLib.setFaceInput === 'function') particleLib.setFaceInput(face);
+    if (typeof particleLib.setCaptureState === 'function') particleLib.setCaptureState(capture);
+  } catch (err) {
+    console.warn('[particles] input failed', err);
+  }
+}
+
+async function startParticleCapture(mode = 'fusion') {
+  const target = (mode === 'hand' || mode === 'face' || mode === 'fusion') ? mode : 'fusion';
+  try {
+    if (state.camera) {
+      if (state.mode !== target) await activateMode(target);
+    } else {
+      await startCamera(target);
+    }
+    pushParticleInputs(performance.now(), true);
+    if (state.camera) setStatus(`粒子互动：${MODE_LABEL[target]}已开启 · 移动 / 捏合 / 张嘴试试`, 'ok');
+  } catch (err) {
+    const msg = (err && err.message) || '无法开启摄像头';
+    setStatus(`开启粒子互动失败：${msg}`, 'error');
+    fallbackToIdle();
+  }
 }
 
 function applyPage(index, { source = '手动', dir = 0, silent = false } = {}) {
@@ -3388,6 +3515,7 @@ function detectIfNeeded(now) {
       if (!hands.length) prevGestures.clear();
     }
   }
+  if (pageIndex === PARTICLES_PAGE) pushParticleInputs(now);
 }
 
 /* ============================================================
@@ -3562,6 +3690,16 @@ window.__demo = {
   get workerTrack() { return trackPumpActive; },
   get live2d() { return { ready: !!live2dView, loaded: live2dLoaded, instance: live2dView }; },
   get particles() { return { loaded: !!particleLib, loading: !!particleLoadPromise, state: particleLib ? particleLib.state : null, effects: particleLib ? particleLib.effects : [] }; },
+  get particleInput() {
+    return {
+      hands: particleInput.hands.map((h) => ({ ...h })),
+      face: particleInput.face ? { ...particleInput.face } : null,
+      capture: { ...particleInput.capture },
+      lastPushAt: Math.round(particleInput.lastPushAt),
+    };
+  },
+  pushParticleInputs,
+  startParticleCapture,
   get remote() {
     return {
       cameraId: state.cameraId,

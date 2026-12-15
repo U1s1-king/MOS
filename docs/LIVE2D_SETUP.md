@@ -263,7 +263,7 @@ test/assets/live2d/
 ```
 
 如果误把这些文件 `git add` 了，请用 `git rm --cached` 撤销并检查 `.gitignore`；相关条目见
-`docs/OPEN_SOURCE.md` 第 8 节。
+`.gitignore` 与 [`docs/OPEN_SOURCE.md`](OPEN_SOURCE.md) 的“仓库里刻意不放的东西”。
 
 ## 7. 许可提醒
 
@@ -271,8 +271,8 @@ test/assets/live2d/
   MIT 只覆盖 MOS 自有代码。
 - **Cubism Core** 适用 Live2D Proprietary Software License Agreement；它是专有软件，不是
   开源软件。Live2D 对“Redistributable Code”的再分发有条件；对可加载任意模型的
-  “Expandable Application”还要求事先审核与特别出版许可（个人 / 小规模企业也不例外）。
-  如果你要发布打包版、在线演示或商业产品，请先确认 Live2D 的出版 / 扩张应用条款。
+  “Expandable Application”可能涉及事先审核与专门的出版许可。
+  如果你要发布打包版、在线演示或商业产品，请以 Live2D 官方最新的出版 / 扩张应用条款为准。
 - **Cubism Web Framework** 适用 Live2D Open Software License Agreement；它也不是 MIT。
   本地构建的 `live2d4.js` 仅用于本机运行，不要当作 MIT 代码再分发。
 - **官方示例模型**（Haru / Shizuku）适用 Free Material License 与 Sample Data Terms：
