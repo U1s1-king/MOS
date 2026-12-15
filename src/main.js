@@ -5,6 +5,7 @@ import { FEATURE_ORDER, FEATURE_SERVICES, featureMeta, IDLE_MODE } from './servi
 import { createVisionService } from './services/vision-service.js';
 import { GESTURE_PRESET_ORDER, GESTURE_PRESETS } from './services/gesture-presets.js';
 import { REMOTE_CAMERA_ID, REMOTE_CAMERA_LABEL, REMOTE_CAMERA_STATES, createRemoteCamera } from './remote-camera.js';
+import { initAccessibility } from './accessibility.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -217,6 +218,7 @@ let live2dLoaded = false;
 let particleLib = null;
 let particleLoadPromise = null;
 let particleToken = 0;
+let a11y = null;
 // 粒子互动输入：手势 / 面部 → 粒子库；capture 状态给粒子页的“开启互动”控件
 const particleInput = {
   hands: [], face: null, capture: { active: false, mode: IDLE_MODE, handCount: 0, faceCount: 0 },
@@ -652,6 +654,7 @@ function onVisionResult(msg) {
     visionResultCount++;
     processControls(lastResultAt);
     if (pageIndex === PARTICLES_PAGE) pushParticleInputs(lastResultAt);
+    a11y?.update(activeHands, activeFaces, lastResultAt);
     adaptInterval(lastResultAt, msg);
   }
 }
@@ -1369,6 +1372,19 @@ function pollDesktopShell(attempts = 0) {
   setTimeout(() => pollDesktopShell(attempts + 1), 120);
 }
 
+// 无障碍工作台：按需把现有捕捉切到所需模态（已有 fusion 时保留手 + 脸；否则补上另一种）
+async function a11yEnsureCapture(need) {
+  const hasHand = state.mode === 'hand' || state.mode === 'fusion';
+  const hasFace = state.mode === 'face' || state.mode === 'fusion';
+  if (state.camera) {
+    if ((need === 'hand' && hasHand) || (need === 'face' && hasFace)) return true;
+    await activateMode('fusion');
+    return true;
+  }
+  await startCamera(need === 'hand' ? 'hand' : 'face');
+  return true;
+}
+
 async function startCamera(targetMode = 'hand') {
   if (targetMode === 'pointer' || targetMode === IDLE_MODE) {
     stopCapture(false);
@@ -1585,6 +1601,7 @@ async function activateMode(mode) {
   syncModeUI();
   syncVideoClass();
   pushParticleInputs(performance.now(), true);
+  a11y?.update(activeHands, activeFaces, performance.now());
   hideOnboard();
   setStatus(`正在加载${MODE_LABEL[mode]}模型…`, 'busy');
   await loadFeature(mode);
@@ -1645,6 +1662,7 @@ function stopCapture(hide = true) {
   syncModeUI();
   syncVideoClass();
   pushParticleInputs(performance.now(), true);
+  a11y?.update(activeHands, activeFaces, performance.now());
   if (hide) hideOnboard();
   setStatus('未开启捕捉 · 在右侧选择一种捕捉模式');
   if (state.page === LIVE2D_PAGE) ensureLive2D();
@@ -3254,6 +3272,7 @@ function bridgeConnect() {
         hidePointerInteraction();
       }
       syncGlobalRingUI();
+      a11y?.onBridgeClosed();
       bridge.retries++;
       updateOutputUI();
       if (bridge.enabled) {
@@ -3268,6 +3287,8 @@ function bridgeConnect() {
         if (msg && msg.type === 'ack') {
     bridgeAcks.push({ action: msg.action, dryRun: !!msg.dryRun, ok: msg.ok !== false, at: Math.round(performance.now()) });
           if (bridgeAcks.length > 20) bridgeAcks.shift();
+        } else if (msg && msg.type === 'voice') {
+          a11y?.onVoiceEvent(msg);
         }
       } catch {}
     };
@@ -3516,6 +3537,7 @@ function detectIfNeeded(now) {
     }
   }
   if (pageIndex === PARTICLES_PAGE) pushParticleInputs(now);
+  a11y?.update(activeHands, activeFaces, now);
 }
 
 /* ============================================================
@@ -3585,7 +3607,8 @@ function frame(now) {
  *  交互
  * ============================================================ */
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable)) return;
+  if (a11y?.isOpen?.()) return;
   const n = Number(e.key);
   if (n >= 1 && n <= PAGES.length) {
     applyPage(n - 1, { source: '数字键' });
@@ -3655,6 +3678,25 @@ if (params.get('bg') === 'green') document.body.classList.add('green-bg');
   }
 }
 
+a11y = initAccessibility({
+  params,
+  getHands: () => activeHands,
+  getFaces: () => activeFaces,
+  getCapture: () => ({ camera: state.camera, mode: state.mode, mirror: state.mirror }),
+  getPreset: () => state.gesturePreset,
+  setPreset: (id) => setGesturePreset(id),
+  ensureCapture: a11yEnsureCapture,
+  stopCapture: () => stopCapture(false),
+  isBridgeConnected: () => bridge.connected,
+  isDryRun: () => params.get('bridgeDry') === '1',
+  sendBridge: (payload) => {
+    if (!bridge.connected || !bridge.ws || bridge.ws.readyState !== 1) return false;
+    try { bridge.ws.send(JSON.stringify(payload)); return true; } catch { return false; }
+  },
+  sendAction: (action) => bridgeSend(action),
+  onStatus: (text, cls) => { if (text) setStatus(text, cls === 'error' ? 'error' : 'ok'); },
+});
+
 window.__demo = {
   state,
   get hands() { return activeHands; },
@@ -3700,6 +3742,7 @@ window.__demo = {
   },
   pushParticleInputs,
   startParticleCapture,
+  get accessibility() { return a11y ? a11y.debug() : null; },
   get remote() {
     return {
       cameraId: state.cameraId,

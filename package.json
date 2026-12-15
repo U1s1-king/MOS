@@ -21,7 +21,7 @@
     "global:chrome": "node scripts/launch-global.mjs",
     "setup:desktop": "python -m pip install pywebview pillow",
     "bridge": "node bridge/server.mjs",
-    "test": "node test/no-emoji.mjs && node test/app.mjs && node test/sidebar.mjs && node test/control.mjs && node test/gesture-presets.mjs && node test/interaction-defaults.mjs && node test/click-quality.mjs && node test/two-hand.mjs && node test/background-mouse.mjs && node test/pointer.mjs && node test/global-pointer.mjs && node test/mouse-os.mjs && node test/real-swipe.mjs && node test/camera-select.mjs && node test/particles.mjs && node test/particles-capture.mjs && node test/features.mjs",
+    "test": "node test/no-emoji.mjs && node test/app.mjs && node test/sidebar.mjs && node test/control.mjs && node test/gesture-presets.mjs && node test/interaction-defaults.mjs && node test/click-quality.mjs && node test/two-hand.mjs && node test/background-mouse.mjs && node test/pointer.mjs && node test/global-pointer.mjs && node test/mouse-os.mjs && node test/real-swipe.mjs && node test/camera-select.mjs && node test/particles.mjs && node test/particles-capture.mjs && node test/features.mjs && node test/accessibility.mjs",
     "test:camera": "node test/features.mjs && node test/camera-pages.mjs && node test/multiface.mjs && node test/live2d.mjs && node test/live2d-follow.mjs",
     "test:output": "node test/output.mjs",
     "test:auto": "node test/auto-map.mjs && node test/mic.mjs",
@@ -43,11 +43,13 @@
     "test:click-quality": "node test/click-quality.mjs",
     "test:two-hand": "node test/two-hand.mjs",
     "test:particles": "node test/particles.mjs",
-    "test:all": "node test/no-emoji.mjs && node test/app.mjs && node test/sidebar.mjs && node test/control.mjs && node test/gesture-presets.mjs && node test/interaction-defaults.mjs && node test/click-quality.mjs && node test/two-hand.mjs && node test/background-mouse.mjs && node test/pointer.mjs && node test/global-pointer.mjs && node test/mouse-os.mjs && node test/real-swipe.mjs && node test/camera-select.mjs && node test/particles.mjs && node test/particles-capture.mjs && node test/features.mjs && node test/camera-pages.mjs && node test/multiface.mjs && node test/live2d.mjs && node test/live2d-follow.mjs && node test/auto-map.mjs && node test/mic.mjs && node test/perf.mjs && node test/output.mjs && node test/cache.mjs && node test/bridge-auto.mjs && node test/bridge-gestures.mjs && node test/remote-camera.mjs && node test/remote-ui.mjs",
+    "test:all": "node test/no-emoji.mjs && node test/app.mjs && node test/sidebar.mjs && node test/control.mjs && node test/gesture-presets.mjs && node test/interaction-defaults.mjs && node test/click-quality.mjs && node test/two-hand.mjs && node test/background-mouse.mjs && node test/pointer.mjs && node test/global-pointer.mjs && node test/mouse-os.mjs && node test/real-swipe.mjs && node test/camera-select.mjs && node test/particles.mjs && node test/particles-capture.mjs && node test/features.mjs && node test/camera-pages.mjs && node test/multiface.mjs && node test/live2d.mjs && node test/live2d-follow.mjs && node test/auto-map.mjs && node test/mic.mjs && node test/perf.mjs && node test/output.mjs && node test/cache.mjs && node test/bridge-auto.mjs && node test/bridge-gestures.mjs && node test/remote-camera.mjs && node test/remote-ui.mjs && node test/accessibility.mjs && node test/voice-actions.mjs && node test/voice-sidecar.mjs",
     "test:overlay": "node test/global-pointer.mjs",
     "test:remote": "node test/remote-camera.mjs && node test/remote-ui.mjs",
     "test:remote-ui": "node test/remote-ui.mjs",
-    "test:particles-capture": "node test/particles-capture.mjs"
+    "test:particles-capture": "node test/particles-capture.mjs",
+    "test:accessibility": "node test/accessibility.mjs",
+    "test:voice": "node test/voice-sidecar.mjs && node test/voice-actions.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

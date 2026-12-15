@@ -9,6 +9,7 @@
 - **全局指向环**：系统级、点击穿透的屏幕悬浮圆环；鼠标 / 指向在整块屏幕跟随系统光标，显示移动、悬停、按压、点击涟漪。页面隐藏 / 最小化后仍然可见，可继续操作其他程序；在应用内指向按钮还有悬停高亮 + 停留 0.8 秒点击。
 - 窗口最小化、被其他程序盖住或切到其他标签页时，只要手还在摄像头画面内，检测与空气鼠标仍可后台继续。
 - **手机无线摄像头（局域网）**：单手机、局域网、WebRTC、二维码配对；支持前后摄像头切换、自签名 HTTPS、断线提示；画面复用现有手势 / 面部 / 后台管线。
+- **无障碍沟通**：顶栏“无障碍”按钮打开工作台——手语 / 口型自定义词库（录 5 次即可识别，可导入导出）、语音转文字（本机 Windows 语音离线识别 / 浏览器语音）、中文 ↔ English 翻译（离线短语库 + 可选在线翻译）、**语音操控电脑**（打开应用、搜索、输入文字、编辑按键、锁屏、音量等白名单命令）。
 - Live2D：本地加载 moc2 / moc3 模型，自动发现模型参数与范围并生成映射，ARKit 52 表情 + 头部姿态驱动；支持麦克风口型、VMC/OSC、OBS 透明输出。
 - 粒子库：6 种内置 WebGL 粒子效果，支持**鼠标 / 触摸**，也能开启**手势 / 面部捕捉互动**（双手指尖、捏合爆发、张嘴冲击波、微笑 / 眨眼、面部柔光）；独立模块按需加载，离开页面立即停止并释放，不拖累控制台和 Live2D。
 - 无边框 Windows 桌面外壳（WebView2），窗口按钮、拖动、最大化 / 还原、应用图标都已集成；同时支持浏览器运行。
@@ -30,6 +31,12 @@
 | --- | --- |
 | ![粒子互动](docs/screenshots/08-particles-interaction.png) | ![粒子捕捉互动](docs/screenshots/09-particles-capture.png) |
 
+| 无障碍沟通：手语词库 | 无障碍沟通：口型 + 语音辅助 |
+| --- | --- |
+| ![无障碍手语](docs/screenshots/10-a11y-sign.png) | ![无障碍口型](docs/screenshots/11-a11y-lip.png) |
+
+![无障碍沟通：语音转写、命令与语音控电脑](docs/screenshots/12-a11y-voice.png)
+
 ![全局指向环：页面外 / 任务栏上仍跟随系统光标](docs/screenshots/07-global-ring.png)
 
 > 截图在仓库的 `docs/screenshots/` 下（配对截图的二维码与地址为脱敏占位）；日常运行截图写入 `test/shots/`（不提交）。Live2D 模型受其素材许可约束，仓库不附模型截图；Live2D 页面与本地模型加载方式见 [docs/LIVE2D_SETUP.md](docs/LIVE2D_SETUP.md)。
@@ -43,6 +50,7 @@
 - **手机无线摄像头（局域网）**：相机下拉可选；二维码弹窗配对；单手机 WebRTC 直连；手机端前后摄切换；电脑端自动接入现有捕捉 / 后台 / Live2D 流程。
 - **Live2D**：模型文件夹 / 拖入、示例 moc2 / moc3、动作组、表情、按模型参数与范围自动生成映射、跟随稳定性、麦克风口型、VMC / OSC、OBS 透明。
 - **粒子库**：樱花 / 星河 / 极光 / 烟花 / 余烬 / 深海；密度、速度、配色、暂停；鼠标 / 触摸 + 手势 / 面部捕捉互动（最多两只手、捏合爆发、张嘴冲击波、面部柔光、微笑 / 眨眼）；页面内一键开启 / 停止互动；独立的 WebGL 模块。
+- **无障碍沟通**：手语 / 口型自定义词库 + kNN 识别；离线 / 浏览器语音转写；中文 ↔ English 翻译（离线短语库 + 在线翻译默认开启、可关闭）；语音控电脑命令（白名单，不执行任意脚本）。详见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
 - **桌面外壳**：无边框 WebView2 + pywebview，隐藏控制台启动（VBS），关闭时清理自己启动的服务。
 - **摄像头**：本地摄像头（权限 / 枚举 / 下拉选择 / 切换回退 / 持久化）+ 手机无线摄像头（局域网 WebRTC / 二维码）。
 
@@ -76,8 +84,12 @@ npm start                 # http://127.0.0.1:4173/，并自动拉起本地桥 87
 | `npm run test:all` | 完整自动化测试（含 Live2D、粒子库、桥与缓存） |
 | `npm run test:overlay` | 全局指向 / 系统级指向测试（dry-run，不弹窗） |
 | `npm run test:remote` | 手机无线摄像头（模拟手机端 WebRTC + UI 端到端） |
+| `npm run test:accessibility` | 无障碍工作台：词库 kNN、翻译、语音命令 dry-run、摄像头与预设恢复 |
+| `npm run test:voice` | 本地 SAPI 语音 sidecar（TTS WAV 离线测试）+ 桥语音 / 系统动作 dry-run |
 
 **Live2D 运行时与模型不随仓库分发。** 新克隆的仓库需要按 [docs/LIVE2D_SETUP.md](docs/LIVE2D_SETUP.md) 在本地放入 Live2D Cubism Core、Live2D 框架 bundle 和模型；本地工作目录已有这些文件时，Live2D 页面可直接使用。仓库不包含任何私有 / 用户模型。
+
+**无障碍沟通**无需额外模型下载：本地语音识别用 Windows 自带的 `System.Speech`（识别器取决于系统语言包，本机为中文 zh-CN；英文需安装 en-US 语音识别），手语 / 口型词库用本机 kNN，翻译离线用内置短语库；在线翻译需联网并会在开启时把文本发给第三方（可关闭）。
 
 ## 三个页面
 
@@ -230,6 +242,50 @@ npm start                 # http://127.0.0.1:4173/，并自动拉起本地桥 87
 - **与本地摄像头切换**：捕捉中切回本地摄像头会停止手机轨道并打开本地设备；切手机失败会尽量恢复原摄像头；原摄像头就是手机时失败会停止捕捉并显示配对错误。
 - **测试**：`test/remote-camera.mjs` 覆盖服务 / HTTPS / 二维码 / 配对 / WebRTC / 前后摄 / 单次 token / 断线 / 超时 / 降级（20 项）；`test/remote-ui.mjs` 覆盖真实 UI 流程（选择 → 弹窗 → 手机页 → 开始捕捉 → 手机断开 → 取消）。
 
+## 无障碍沟通（手语 / 口型 / 语音 / 语音控电脑）
+
+入口：**顶栏“无障碍”按钮**，或控制台页的“无障碍沟通：手语 · 口型 · 语音”卡片；`Esc` 或右上角关闭。打开工作台时会临时把预设切到“关闭”，避免手语 / 口型动作移动系统鼠标；关闭后恢复原预设。
+
+完整说明、开源源码参考与扩展方式见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
+
+### 手语
+
+- 开箱**不内置通用 CSL / ASL 词库**（没有真实手语者数据，不能拿规则假装通用翻译）；这里做的是**可训练的自定义手语词库**：
+  1. 在“手语”标签输入一个词 / 短句，点“开启手势摄像头”（或直接“录入 5 次”会请求摄像头）；
+  2. 保持该手语动作约 1 秒，系统自动采集 5 次手部特征（21 个关键点归一化 + 手指伸直 + 指尖距离，共 52 维）；
+  3. 点“开始识别”，做动作后会稳定识别并写入右侧文字；同一个动作不会连续重复，换动作或手移开后可再次识别；也可直接点词库里的词手动追加；
+  4. 可导出 / 导入词库 JSON（给同一个家庭 / 社群共用），词库存本机 `localStorage`。
+- 识别是本地 kNN（无需联网、无模型下载）；适合“自己定义常用词”的辅助沟通；**句子级 CSL / ASL 翻译**需要训练数据集和模型，开源参考（Geo-Sign、sign.mt、sign-language-translator、WLASL / How2Sign / Uni-Sign 等）和接入建议见文档。
+
+### 口型
+
+- 通用“无声读唇成句”是研究级难题，不能靠嘴部几何可靠读任意句子；这里提供两条现实路径：
+  - **自定义口型词库**：不出声，做出嘴型并保持约 1 秒，录 5 次（ARKit 嘴部 blendshape + 嘴部几何，共 17 维）；点“开始识别”后会基于嘴型识别词；实时显示“张嘴 / 唇宽 / 圆唇”和口型提示（闭唇 / 微张 / 大张 / 圆唇 / 扁唇）；
+  - **语音辅助转写**：能发声时点“语音辅助转写”，说出的句子用语音识别转文字（比读唇准确得多）；口型指标同时显示。
+- 通用 LipNet / VSDLM / AV-HuBERT 等开源模型需要特定数据集 / 大权重，未随仓库分发；参考与接入路径见文档。
+
+### 语音转文字 + 语音控电脑
+
+- **引擎**：
+  - **本地 Windows 语音（离线）**：经本地桥启动 `scripts/voice_listen.ps1`，使用 Windows 自带的 `System.Speech` 语音识别（不联网、不下载模型）；需要系统已安装对应语言的语音识别器（当前开发机为 `zh-CN`；英文需要 Windows 安装 en-US 语音识别）。没有麦克风 / 想测试时，直接用下方“输入命令测试”输入框。
+  - **浏览器语音（在线）**：Chrome / WebView2 的 Web Speech API，多语言但依赖浏览器在线服务；本地不可用时自动提示。
+- **听写**：未匹配命令的语音会追加到右侧文字并（如开启）自动翻译；命令模式下也可关闭“非命令当文本”。
+- **语音命令**（中文 / English，作用于当前前台窗口与系统）：
+  - 打开应用：`打开浏览器` / `打开记事本` / `打开计算器` / `打开文件资源管理器` / `打开设置` / `打开相机` / `打开终端` / `打开画图` / `打开 VS Code`，或 `open notepad` 等；
+  - 文字：`搜索 今天的天气`、`输入 你好世界`（用剪贴板粘贴到当前窗口）、`type hello`、`search weather`；
+  - 按键：`回车 / 确认 / 发送`、`退格 / 删除`、`复制 / 粘贴 / 剪切 / 全选 / 撤销 / 保存`、`关闭窗口`、`切换窗口 / 下一个窗口 / 上一个窗口`、`下一个标签页 / 上一个标签页`；
+  - 系统：`最小化所有窗口 / 显示桌面`、`锁屏`、`音量增大 / 音量减小 / 静音`、`停止语音`。
+- **安全边界**：命令只能在白名单内执行（启动指定应用、打开 Bing 搜索、剪贴板粘贴文字、按键、锁屏、最小化、音量）；**不执行任意 shell / 脚本，不删除文件**；本地桥只监听 127.0.0.1；测试可传 `dryRun` 只验证不执行。语音识别与翻译不会修改系统设置。说“输入 / 搜索”前请确认当前前台窗口 / 内容。
+- **低置信度保护**：本地 SAPI 对很短的口令可能识别不准；置信度低于约 25% 的命令**不会执行**（界面会提示重说或用输入框），避免误锁屏 / 误关闭窗口。
+- 工作台保持打开、把 MOS 窗口最小化后，**本地 Windows 语音**仍能继续（本地桥与 PowerShell 识别器独立运行）；浏览器语音在隐藏页的行为取决于浏览器；关闭工作台或停止聆听会结束识别。
+
+### 文字与翻译
+
+- 右侧“文字与翻译”是共享输出：手语 / 口型 / 语音转写 / 手动输入都会汇入；可编辑、清空、复制、朗读（浏览器 TTS）。
+- 方向：中文 → English / English → 中文；**内置短语库**（99 条常用无障碍沟通句 + 词表）可完全离线翻译，整句未覆盖时返回提示；
+- **在线翻译**默认开启（可在右侧关闭）：经本机 `/translate` 代理请求 MyMemory；文本会发送到第三方翻译服务，需要联网；结果仅参考；关闭后只使用本地短语库 / 词表，不上传文本。
+- 翻译服务只用于文本翻译；摄像头 / 麦克风媒体不会上传。正式医疗 / 法律 / 警务场景请使用专业翻译或持证手语翻译员。
+
 ## 无边框桌面外壳
 
 - `start-global.bat` / `npm run global` 通过 `scripts/desktop_shell.vbs` 隐藏控制台启动 `scripts/desktop_shell.py`（WebView2 + pywebview），并自动启动静态服务与本地桥；关闭窗口时清理自己启动的子进程。
@@ -251,20 +307,21 @@ MOS/
 │  ├─ vision-worker.js            推理 Worker（手势 / 多脸；输入由主线程泵送 ImageBitmap）
 │  ├─ live2d.js                   Live2D moc2/moc3 舞台、自动参数映射、VMC / 麦克风驱动
 │  ├─ remote-camera.js            手机无线摄像头 PC 端：配对 / 信令 / WebRTC / 重连状态
+│  ├─ accessibility.js / .css     无障碍沟通：手语 / 口型词库、语音转写、翻译、语音控电脑
 │  ├─ particles.js / particles.css 独立粒子库模块（懒加载，离开即销毁）
 │  ├─ pages.js                    页面注册表（控制台 / Live2D / 粒子库）
 │  └─ services/
 │     ├─ feature-services.js      hand / face / fusion 模式元数据
 │     ├─ vision-service.js        单功能 Worker 服务（load / unload / configure / detect）
 │     └─ gesture-presets.js       6 种预设手势
-├─ bridge/                        本地 WebSocket 桥（按键 / 系统鼠标 / VMC / OSC）
+├─ bridge/                        本地 WebSocket 桥（按键 / 系统鼠标 / VMC / OSC / 语音命令系统动作）
 ├─ remote/                        手机端配对页面（HTTPS 4174；WebRTC、前后摄、Wake Lock）
-├─ scripts/                      无边框桌面外壳、VBS 启动器、Chrome 备用启动器、全局指向环悬浮窗
+├─ scripts/                      无边框桌面外壳、VBS 启动器、Chrome 备用启动器、全局指向环悬浮窗、本地语音识别 sidecar
 ├─ models/                        MediaPipe 手势 / 面部模型（Apache-2.0）
 ├─ vendor/tasks-vision/           MediaPipe Tasks Vision 离线 wasm + bundle
 ├─ vendor/kalidokit.js            Kalidokit（MIT）小打包，仅 Live2D 头部姿态使用
 ├─ assets/                        应用图标
-├─ docs/                          setup / 许可 / 开源说明 / 截图
+├─ docs/                          setup / 许可 / 开源说明 / 无障碍说明 / 截图
 └─ test/                          Puppeteer 自动化、假摄像头视频（本地）、Live2D 例模型（本地）
 ```
 
@@ -275,6 +332,7 @@ MOS/
 - **粒子库**：主控只保留 `ensureParticleLibrary()` / `destroyParticleLibrary()` 与 `window.__demo.particles` 状态；模块内部全部自包含。
 - **全局指向环**：页面 → 本地桥 WS（overlay 状态）→ UDP 8769 → Python 悬浮窗；Android/Chrome 无关，Windows 下由桥拉起；`test/global-pointer.mjs` 用 dry-run 验证状态机。
 - **手机摄像头**：`server.mjs` 提供 `POST /remote-pair`、`GET /remote-info`、`GET /remote-qr` 与 WS `/remote-ws`（HTTP 4173 PC + HTTPS 4174 手机）；`remote/` 手机页作为 offerer，PC `src/remote-camera.js` 作为 answerer；PC 拿到 `MediaStream` 后走原有 `video.srcObject` + 轨道泵 + Worker。证书自动生成到 `.certs/`，`selfsigned` + `qrcode` 为仅有的新增依赖。
+- **无障碍沟通**：`src/accessibility.js` 是独立工作台模块；手部 / 口部特征做成 52 / 17 维本地 kNN；语音经本地桥 `{type:'voice'}` 启动 `scripts/voice_listen.ps1`（Windows `System.Speech`，离线）或走浏览器 Web Speech；语音命令经 `{type:'system'}` 在 `bridge/system.ps1` 白名单执行（启动应用 / 搜索 / 剪贴板输入 / 锁屏 / 最小化 / 音量）或映射到按键动作；翻译经本机 `POST /translate` 代理（MyMemory，可选）或内置短语库。详情 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
 
 ## 测试
 
@@ -302,6 +360,9 @@ node test/camera-pages.mjs        # 假摄像头：手势 / 面部 Worker 与底
 node test/multiface.mjs           # 同框两张脸
 node test/remote-camera.mjs       # 手机无线摄像头：服务 / HTTPS / 二维码 / 配对 / WebRTC / 前后摄 / 断线 / 降级
 node test/remote-ui.mjs           # 手机无线摄像头 UI 端到端：选择 → 配对弹窗 → 手机页 → 开始捕捉 → 断开 / 取消
+node test/accessibility.mjs       # 无障碍沟通：命令解析 / 离线翻译 / kNN、手语与口型录入识别、语音命令 dry-run、摄像头与预设恢复
+node test/voice-sidecar.mjs      # 本地 SAPI 语音：TTS 生成 WAV → voice_listen.ps1 识别（不需要麦克风）
+node test/voice-actions.mjs      # 桥 voice / system 协议 dry-run + 白名单 / 错误路径
 node test/live2d.mjs              # Live2D moc3 + moc2 示例、自动映射 20 参数
 node test/live2d-follow.mjs       # Haru / Shizuku 各 8 秒真实跟随（断言 followed / 容差）
 node test/auto-map.mjs            # 自动映射 20/20、范围适配、读回一致、moc2 身体 / 脸红 / 眼笑 / 嘴形
@@ -317,9 +378,10 @@ node test/bridge-gestures.mjs     # 手势 → 桥 → ack 端到端（dry-run�
 
 **MOS 自己的代码采用标准 MIT 许可**，见 [LICENSE](LICENSE)（Copyright (c) 2026 U1s1-king）。用大白话说：可以自由使用、修改、商用、闭源分发，只要保留版权声明和许可文本；不提供任何担保。第三方组件、Live2D 素材不适用 MIT，各自遵守自己的许可。
 
-- **第三方组件**：MediaPipe（Apache-2.0，保留 `LICENSE` + `NOTICE`）、Kalidokit（MIT）、`qrcode` / `selfsigned` / `ws` 等 npm 依赖、可选的本机 Python `pywebview` / `Pillow`；完整清单与版权信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- **第三方组件**：MediaPipe（Apache-2.0，保留 `LICENSE` + `NOTICE`）、Kalidokit（MIT）、`qrcode` / `selfsigned` / `ws` 等 npm 依赖、可选的本机 Python `pywebview` / `Pillow`、Windows `System.Speech` 语音识别；无障碍文档中列出的 Geo-Sign、sign.mt、LipNet、VSDLM、AV-HuBERT、Vosk、Argos Translate 等只是参考项目，未随仓库分发，各自遵守其许可。完整清单与版权信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - **不随仓库分发**：Live2D Cubism Core、Live2D 框架 bundle（`vendor/live2d*`）、Live2D 示例 / 用户模型、测试视频与图片（`test/assets/`）、`.certs/` 自签名证书、用户 profile / 日志。Live2D 的运行时、框架与模型受 Live2D 自己的许可约束，使用 / 再分发前请先确认；本地放置方式见 [docs/LIVE2D_SETUP.md](docs/LIVE2D_SETUP.md)。
 - **手机摄像头**：单手机、局域网、WebRTC 点对点；不经过云端，不录制；配对 token 一次性；自签名证书只在本机局域网使用。
+- **无障碍沟通**：手语 / 口型特征与词库只存本机；本地语音离线；在线翻译默认开启（文本发给 MyMemory，可关闭）；语音命令白名单执行、无任意 shell；详见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
 - **更多说明**：仓库包含 / 排除什么、商用与二次分发注意、常见问题，都写在 [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md)。
 - 克隆后 `npm install` 即可运行控制台、空气鼠标、全局指向环、手机无线摄像头、粒子库；Live2D 需按 setup 文档补本地运行时与模型。欢迎提 Issue / PR；请勿提交 Live2D 运行时 / 模型、私人模型、配对二维码、证书或任何密钥。
 
@@ -333,6 +395,7 @@ node test/bridge-gestures.mjs     # 手势 → 桥 → ack 端到端（dry-run�
 - **Live2D**：需要本地 Cubism Core / 框架 / 模型；自动映射覆盖 20 个常用面部 / 头部 / 身体摆动角色，不覆盖肩 / 手臂、eye form / tear / sweat 等模型专属参数；moc2 的参数目录在加载瞬间不完整，非标准参数依赖 `cdi3` 或标准名探测；映射期间动作（含 idle）对已映射角色的曲线会被覆盖，播放动作时未映射的身体 / 手臂仍会播放；表情代码块保留在映射之后叠加。
 - **粒子库**：WebGL 不可用时显示降级提示；高密度 + 高分屏下仍可能占用较多 GPU；离开页面会自动释放资源。手势 / 面部互动需要摄像头（本地或手机无线摄像头）并开启捕捉；最多两只手，面部取第一张脸；张嘴触发带约 0.35 阈值与 220ms 限频；不显示摄像头画面，只显示粒子反馈；外部没有“手势 / 面部”输入时仍可用鼠标 / 触摸。
 - **手机无线摄像头（局域网）**：仅支持单手机、同一局域网、WebRTC P2P；需要手机信任本机自签名证书；手机切后台 / 锁屏 / 离开 Wi-Fi 会断开，当前需重新扫码配对；不支持跨公网 / 多手机 / 中继；iOS Safari 对自签名 WSS 可能有限制。手机与电脑之间不经过云端。
+- **无障碍沟通**：手语 / 口型是**自定义词库（kNN）+ 词级识别**，只认录过的词，不做句级手语语法翻译；通用 CSL / ASL 句子翻译和通用无声读唇需要训练数据集与大模型，未内置，见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。本地语音依赖 Windows 已装识别器（本机 zh-CN；英文需装 en-US 语音识别）；浏览器语音依赖网络；语音命令可能误识别，先确认前台窗口；输入命令会覆盖剪贴板；不执行任意 shell / 不删文件。在线翻译默认开启（可关闭），文本会发给 MyMemory；离线短语库覆盖有限；翻译仅供参考，高风险场景请用专业翻译。
 - **无边框外壳**：仅 Windows；当前从源码运行，不含 exe 安装包；Chrome 备用方案无自定义窗口按钮。
 - **Live2D / 媒体素材**：本仓库不附带官方模型与用户模型；测试中 Live2D 相关项需按 setup 文档准备素材。
 
@@ -346,5 +409,6 @@ node test/bridge-gestures.mjs     # 手势 → 桥 → ack 端到端（dry-run�
 - qrcode（MIT）、selfsigned（MIT）：手机无线摄像头的二维码与局域网自签名 HTTPS。
 - Pillow（HPND）：全局指向环悬浮窗绘制（本机 Python 安装，不随仓库分发）。
 - WebRTC（W3C / IETF）：手机与电脑局域网点对点视频；Python + Win32 Layered Window：屏幕级点击穿透圆环。
+- Windows `System.Speech`（SAPI）：本地中文 / 英文语音识别；浏览器 Web Speech API：可选在线语音；MyMemory：可选在线翻译服务；无障碍开源参考项目见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
 - 界面风格参考 [U1s1-king/king.github.io](https://github.com/U1s1-king/king.github.io) 的粉白配色、衬线标题与圆角卡片，未复制其代码。
 - 感谢所有开源动捕 / 虚拟形象项目的探索；MOS 的页面已精简为控制台、Live2D 与粒子库。

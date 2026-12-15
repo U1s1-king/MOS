@@ -25,17 +25,17 @@ MIT 不带任何担保：软件按“现状”提供，出问题作者不承担�
 
 | 路径 | 内容 | 许可 |
 | --- | --- | --- |
-| `src/`、`index.html`、`styles.css` | 控制台、MediaPipe 手势 / 面部追踪、Live2D 集成、粒子库（含手势 / 面部互动与页面内互动开关）、全局指向状态 | MIT |
+| `src/`、`index.html`、`styles.css` | 控制台、MediaPipe 手势 / 面部追踪、Live2D 集成、粒子库（含手势 / 面部互动与页面内互动开关）、全局指向状态、无障碍沟通工作台 | MIT |
 | `server.mjs` | 本地静态服务 + 手机无线摄像头配对 / HTTPS / 信令 | MIT |
-| `bridge/` | 本地 WebSocket 桥：全局按键、系统鼠标、VMC / OSC、全局指向环转发 | MIT |
+| `bridge/` | 本地 WebSocket 桥：全局按键、系统鼠标、VMC / OSC、全局指向环转发、语音命令白名单系统动作 | MIT |
 | `remote/` | 手机端配对页面（WebRTC、前后摄、Wake Lock） | MIT |
 | `src/remote-camera.js` | 电脑端手机摄像头配对 / WebRTC / 重连逻辑 | MIT |
-| `scripts/` | 无边框桌面外壳、VBS 启动器、Chrome 备用启动器、全局指向环悬浮窗 `pointer_overlay.py` | MIT |
+| `scripts/` | 无边框桌面外壳、VBS 启动器、Chrome 备用启动器、全局指向环悬浮窗 `pointer_overlay.py`、本地语音识别 sidecar `voice_listen.ps1` | MIT |
 | `vendor/tasks-vision/` | MediaPipe Tasks Vision 离线 wasm + bundle | Apache-2.0，保留 `LICENSE`、`NOTICE` |
 | `models/*.task` | MediaPipe 手势 / 面部模型 | Apache-2.0（按模型卡） |
 | `vendor/kalidokit.js` + `kalidokit.LICENSE` | Kalidokit 本地打包（Live2D 头部姿态） | MIT |
 | `test/` | Puppeteer 回归测试脚本 | MIT（测试素材除外） |
-| `docs/`、`docs/screenshots/` | 说明文档与脱敏截图 | MIT（第三方素材除外） |
+| `docs/`、`docs/screenshots/` | 说明文档（含 `ACCESSIBILITY.md`）与脱敏截图 | MIT（第三方素材除外） |
 
 更细的第三方组件、版权人和依赖清单见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
 
@@ -64,6 +64,13 @@ MIT 不带任何担保：软件按“现状”提供，出问题作者不承担�
 - 手机页目前以 Android Chrome 为主，iOS Safari 14.3+ 对自签名 WSS 可能有限制（必要时先在手机上信任证书）；
 - 不要把 4174 端口映射到公网，也不要在公共 Wi-Fi 上忽略证书警告。
 
+## 4.1 无障碍沟通的隐私与边界
+
+- 工作台默认只带**本地轻量能力**：手语 / 口型自定义词库（特征 + kNN，存在浏览器 `localStorage`，可导出 / 导入）、本地短语翻译、Windows 自带语音识别（`System.Speech`，离线；识别器取决于系统语言包）。
+- 摄像头 / 麦克风在本机处理；词库特征不上传；本地语音不联网。**在线翻译**默认开启，会把待翻译文本经本机代理发送到 MyMemory；可在界面关闭，关闭后只使用内置短语库。浏览器语音（Web Speech）通常联网，音频由浏览器 / 其语音服务处理。
+- 语音命令只执行**白名单动作**（启动指定应用、Bing 搜索、剪贴板粘贴文字、按键、锁屏、最小化、音量），不执行任意 shell、不删除文件；动作作用于当前前台窗口，请先确认窗口；输入文字会覆盖剪贴板。`dryRun` 可只验证不执行。
+- 通用 CSL / ASL 句子级手语翻译与通用无声读唇模型**不随仓库分发**：它们需要训练数据、较大权重，多为非商业 / 研究许可（Geo-Sign、sign.mt、LipNet、VSDLM、AV-HuBERT、Auto-AVSR 等，见 [ACCESSIBILITY.md](ACCESSIBILITY.md)）。默认词库只认录过的词；这是辅助沟通工具，不是认证的手语 / 医疗 / 法律翻译；高风险场景请使用合格翻译员。
+
 ## 5. 全局指向环
 
 - 由本地桥按需拉起 `scripts/pointer_overlay.py`，用 Win32 Layered Window 画一个置顶、点击穿透、不抢焦点的圆环；
@@ -88,7 +95,7 @@ A：MIT 允许商用、修改、闭源分发；保留版权和许可文本即可
 A：它们不是 MOS 的代码，也不是 MIT 许可；Live2D 有自己的 SDK、框架和素材协议。仓库只包含集成代码，运行时和模型由你在本机按 Live2D 的规则准备。
 
 **Q：为什么新 clone 跑不了 Live2D / 完整测试？**  
-A：因为 Live2D 运行时 / 模型和测试视频没有随仓库分发。按 [LIVE2D_SETUP.md](LIVE2D_SETUP.md) 和 [test/README.md](../test/README.md) 在本机补齐即可；控制台、空气鼠标、粒子库、手机摄像头不依赖这些素材。
+A：因为 Live2D 运行时 / 模型和测试视频没有随仓库分发。按 [LIVE2D_SETUP.md](LIVE2D_SETUP.md) 和 [test/README.md](../test/README.md) 在本机补齐即可；控制台、空气鼠标、粒子库、手机摄像头、无障碍沟通（手语 / 口型词库 + 本地语音 + 短语翻译）不依赖这些素材。
 
 **Q：我能把仓库里的 MediaPipe 模型拿去商用吗？**  
 A：模型按 Apache-2.0 提供（见 Google 模型卡与 `vendor/tasks-vision/LICENSE`）；请保留 `LICENSE` / `NOTICE`，并自行核对 Google 当前模型卡的使用范围。MOS 不额外授予你 MediaPipe 的权利。
@@ -101,5 +108,6 @@ A：如果只是把 `U1s1-king` 换成你的组织或真实姓名，直接改 [L
 - [LICENSE](../LICENSE)：MOS 代码的 MIT 许可
 - [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)：第三方组件、依赖、隐私说明
 - [LIVE2D_SETUP.md](LIVE2D_SETUP.md)：Live2D 运行时与模型的本机配置
+- [ACCESSIBILITY.md](ACCESSIBILITY.md)：无障碍沟通用法、语音命令、开源源码参考与边界
 - [test/README.md](../test/README.md)：测试素材与前置条件
 - [README.md](../README.md)：功能、用法、技术结构

@@ -816,12 +816,111 @@ async function handleHttpRequest(req, res) {
   if (url.pathname === '/remote-info') return handleRemoteInfo(req, res);
   if (url.pathname === '/remote-pair') return handleRemotePair(req, res);
   if (url.pathname === '/remote-qr') return handleRemoteQr(req, res, url);
+  if (url.pathname === '/translate') return handleTranslate(req, res);
   try {
     return await serveStatic(req, res, url);
   } catch {
     // 与旧行为一致：静态文件不存在 / 不可读时返回 404（而不是 500）
     if (!res.headersSent) res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 Not Found');
     else try { res.end(); } catch {}
+  }
+}
+
+// ---------- 无障碍翻译代理（可选在线翻译；文本会发送到第三方翻译服务） ----------
+function normalizeTranslateLang(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (!v) return '';
+  if (v === 'zh' || v === 'zh-cn' || v === 'cn' || v.startsWith('zh-')) return 'zh-CN';
+  if (v === 'en' || v === 'en-us' || v === 'en-gb' || v.startsWith('en-')) return 'en-US';
+  return '';
+}
+
+function splitTranslateChunks(text, maxLen = 360) {
+  const chars = Array.from(String(text || ''));
+  if (chars.length <= maxLen) return [String(text || '')];
+  const chunks = [];
+  let buf = '';
+  for (const ch of chars) {
+    buf += ch;
+    if (buf.length >= maxLen || /[。！？!?；;\n]/.test(ch)) {
+      if (buf.trim()) chunks.push(buf);
+      buf = '';
+    }
+  }
+  if (buf.trim()) chunks.push(buf);
+  return chunks;
+}
+
+async function myMemoryTranslate(text, from, to) {
+  const pair = `${from === 'zh-CN' ? 'zh-CN' : 'en'}|${to === 'zh-CN' ? 'zh-CN' : 'en'}`;
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(pair)}`;
+  const resp = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = await resp.json();
+  const out = data && data.responseData && data.responseData.translatedText;
+  if (!out || (data.responseStatus && Number(data.responseStatus) !== 200)) {
+    throw new Error((data && data.responseDetails) || 'translation failed');
+  }
+  return String(out).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+}
+
+async function handleTranslate(req, res) {
+  if (req.method !== 'POST') {
+    methodNotAllowed(res, 'POST');
+    return;
+  }
+  let raw = '';
+  try {
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > 40000) throw new Error('too large');
+    }
+  } catch {
+    sendJsonResponse(res, 413, { ok: false, error: 'too_large', message: '文本过长' });
+    return;
+  }
+  let body;
+  try {
+    body = JSON.parse(raw || '{}');
+  } catch {
+    sendJsonResponse(res, 400, { ok: false, error: 'bad_json', message: '请求格式错误' });
+    return;
+  }
+  const text = String((body && body.text) || '').trim();
+  const from = normalizeTranslateLang(body && body.from);
+  const to = normalizeTranslateLang(body && body.to);
+  if (!text) {
+    sendJsonResponse(res, 400, { ok: false, error: 'empty_text', message: '没有需要翻译的文本' });
+    return;
+  }
+  if (text.length > 2000) {
+    sendJsonResponse(res, 413, { ok: false, error: 'too_long', message: '单次翻译最多 2000 字' });
+    return;
+  }
+  if (!from || !to || from === to) {
+    sendJsonResponse(res, 400, { ok: false, error: 'bad_lang', message: '目前支持中文 ↔ English' });
+    return;
+  }
+  try {
+    const chunks = splitTranslateChunks(text);
+    const parts = [];
+    for (const chunk of chunks) {
+      parts.push(await myMemoryTranslate(chunk, from, to));
+    }
+    sendJsonResponse(res, 200, {
+      ok: true,
+      translatedText: parts.join(from === 'zh-CN' ? ' ' : ''),
+      provider: 'mymemory',
+      from,
+      to,
+    });
+  } catch (err) {
+    console.warn('[translate] 在线翻译失败：', err && err.message);
+    sendJsonResponse(res, 502, {
+      ok: false,
+      error: 'translate_failed',
+      message: '在线翻译暂不可用（需要联网；文本会发送到第三方翻译服务）。可尝试关闭“在线翻译”使用内置短语库。',
+    });
   }
 }
 

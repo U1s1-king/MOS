@@ -36,7 +36,10 @@ Apache-2.0 全文在 `vendor/tasks-vision/LICENSE`；上游：<https://github.co
 | pywebview | BSD-3-Clause | 无边框桌面窗口（`npm run setup:desktop`） |
 | Pillow | HPND | 全局指向环悬浮窗绘制（同上，`setup:desktop` 安装） |
 | Microsoft Edge WebView2 Runtime | Microsoft 系统组件条款 | Windows 桌面外壳的浏览器内核（系统自带或另行安装） |
+| Windows `System.Speech`（SAPI）语音识别 | Windows / .NET Framework 系统组件 | 本地离线语音转文字与语音命令（`scripts/voice_listen.ps1`，经本地桥启动）；不随仓库分发，识别器取决于系统已安装语言包 |
 | Node.js / Python / Chrome / Edge | 各自许可 | 用户本机环境，不随仓库分发 |
+
+MOS 自己的代码（包括无障碍工作台的 `src/accessibility.js` / `src/accessibility.css`、`scripts/voice_listen.ps1`、`bridge/system.ps1`、`server.mjs` 的 `/translate` 代理）适用项目 MIT；`voice_listen.ps1` 调用 Windows 系统组件 `System.Speech`；`/translate` 只在用户开启在线翻译时把文本转发给第三方 MyMemory。`docs/ACCESSIBILITY.md` 里的 Geo-Sign、sign.mt、LipNet、VSDLM、AV-HuBERT、Vosk、Argos Translate 等参考项目均未随仓库分发或并入代码。
 
 ## 不包含在仓库里的东西
 
@@ -44,6 +47,7 @@ Apache-2.0 全文在 `vendor/tasks-vision/LICENSE`；上游：<https://github.co
 - **测试素材**：`test/assets/` 整目录（假摄像头视频、图片、Live2D 示例模型）不在仓库中；来源 / 授权未登记，不要公开再分发。`test/shots/` 是本机截图，不提交。
 - **本机运行数据**：`.desktop-profile/`、`.chrome-mocap-profile/`、`.certs/`、`*.log`、`out/`、`node_modules/` 都在 `.gitignore` 中。
 - **配对二维码 / token**：手机摄像头配对地址包含一次性 token 和本机局域网地址，属于临时本地信息；不要截图公开正在使用的配对页。
+- **无障碍沟通的第三方服务 / 参考项目**：在线翻译默认经本机代理请求 MyMemory（文本会发送到该第三方翻译服务，可在界面关闭）；浏览器语音（Web Speech API）通常由浏览器 / 其语音服务处理音频；本地 Windows 语音不联网。`docs/ACCESSIBILITY.md` 中列出的 Geo-Sign、sign.mt、sign-language-translator、LipNet、VSDLM、AV-HuBERT、Auto-AVSR、Vosk、Argos Translate 等只是研究 / 二次开发参考，**均未随仓库分发**，各自遵守其许可与数据条款。
 
 ## 隐私说明
 
@@ -51,6 +55,7 @@ Apache-2.0 全文在 `vendor/tasks-vision/LICENSE`；上游：<https://github.co
 - MediaPipe 的 `vendor/tasks-vision/NOTICE` 提到其 API 可能向 Google 上报性能 / 使用指标；这是第三方运行库的隐私条款，不是 MOS 上传摄像头画面。
 - 手机无线摄像头：局域网内 WebRTC 点对点直连，不使用云服务器、STUN 或 TURN；MOS 不录制、不保存画面；信令只转发 SDP / ICE；配对 token 一次性、默认 5 分钟有效；手机页通过本机自签名 HTTPS 提供。
 - 全局指向环悬浮窗只读取系统光标位置与手型光标状态，不抓屏、不记录输入。
+- 无障碍工作台的自定义手语 / 口型词库（特征样本）只保存在本机浏览器 `localStorage`；导出 / 导入由用户主动操作。摄像头画面、麦克风音频与语音识别结果不上传到 MOS 服务器；只有用户开启“在线翻译”时，待翻译文本才会发给第三方翻译服务。
 
 ## 第三方 MIT 许可文本
 
