@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#f6eef2" />
+<title>MOS · Motion Studio</title>
+<meta name="description" content="MOS 是一个本地运行的动态捕捉工作台：摄像头手势 / 面部捕捉、空气鼠标、Live2D 与粒子库。" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23d95b86'/%3E%3Cpath d='M8 22V10l5 6 5-6v12' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='11' r='2' fill='%23ffd7e5'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-page="console">
+<div id="app">
+  <div id="stage">
+    <video id="cam" playsinline muted autoplay></video>
+    <canvas id="overlay"></canvas>
+    <div id="flash"></div>
+  </div>
+  <div class="pointer-cursor" id="pointerCursor" aria-hidden="true"></div>
+  <div class="pointer-cursor" id="pointerCursor2" aria-hidden="true"></div>
+
+  <header class="titlebar" id="titlebar">
+    <div class="titlebar-brand pywebview-drag-region" id="titlebarBrand">
+      <div class="brand-mark"><span></span><span></span><span></span></div>
+      <div class="brand-text">
+        <strong>MOS</strong>
+        <small>MOTION STUDIO</small>
+      </div>
+    </div>
+    <div class="titlebar-page pywebview-drag-region" id="pageLabel">01 / 03　控制台 · 实时状态</div>
+    <div class="titlebar-drag pywebview-drag-region" aria-hidden="true"></div>
+    <div class="titlebar-actions">
+      <button class="camera-chip" id="cameraChip" type="button" title="选择摄像头 / 请求摄像头权限">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h7A2.5 2.5 0 0 1 16 8.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 4 15.5z"/><path d="M16 10.5l4-2.2v7.4l-4-2.2z"/></svg>
+        <span class="camera-chip-dot" id="cameraChipDot"></span>
+        <span class="camera-chip-text" id="cameraChipText">摄像头</span>
+      </button>
+      <div class="status" id="titleStatus">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">准备就绪</span>
+        <span class="mode-badge" id="launchBadge" hidden>普通页面</span>
+      </div>
+      <button class="icon-btn panel-toggle" id="panelToggle" title="显示 / 隐藏控制面板" aria-label="显示或隐藏控制面板">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+      </button>
+      <div class="window-controls" id="windowControls" hidden>
+        <button class="win-btn" id="winMin" type="button" title="最小化（后台仍可用空气鼠标控制前台程序）" aria-label="最小化">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 12h12"/></svg>
+        </button>
+        <button class="win-btn" id="winMax" type="button" title="最大化" aria-label="最大化">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.6"/></svg>
+        </button>
+        <button class="win-btn close" id="winClose" type="button" title="关闭" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="pages">
+    <section class="page page-console" data-page="0">
+      <div class="page-copy">
+        <div class="eyebrow">MOTION STUDIO · LOCAL FIRST</div>
+        <h1>MOS</h1>
+        <p>MOS 是一个本地运行的动态捕捉工作台：用摄像头捕捉手和脸，默认作为空气鼠标控制整台电脑，也可以驱动 Live2D 模型；粒子库是按需加载、离开即释放的独立玩法页。所有推理都在本机完成，摄像头画面不会上传。</p>
+      </div>
+      <div class="metric-grid">
+        <div class="metric-card">
+          <span>当前驱动</span>
+          <strong id="mMode">手势</strong>
+          <em id="mBackend">—</em>
+        </div>
+        <div class="metric-card">
+          <span>手势</span>
+          <strong id="mGesture">—</strong>
+          <em id="mPinch">捏合 0.00</em>
+        </div>
+        <div class="metric-card">
+          <span>面部</span>
+          <strong id="mFaces">0 张脸</strong>
+          <em id="mJaw">张嘴 0.00</em>
+        </div>
+        <div class="metric-card">
+          <span>双手</span>
+          <strong id="mHands">0 只</strong>
+          <em id="mHandsMeta">左右手均可接管</em>
+        </div>
+      </div>
+      <div class="tips-row">
+        <span class="tip-chip">默认：食指移动鼠标 · 捏合单击 / 拖动</span>
+        <span class="tip-chip">双击：快速捏合两次</span>
+        <span class="tip-chip">双手：都能指向 / 接管鼠标</span>
+        <span class="tip-chip">指向=本应用内 · 鼠标=整台电脑</span>
+        <span class="tip-chip">最小化 / 被遮挡：空气鼠标继续控制前台</span>
+        <span class="tip-chip">Live2D：面部驱动，独立按需加载</span>
+        <span class="tip-chip">粒子库：离开页面即停止并释放</span>
+        <span class="tip-chip">滑动翻页：切到标准 / 左右手 / 仅翻页</span>
+      </div>
+    </section>
+
+    <section class="page page-live2d" data-page="1">
+      <div class="live2d-wrap" id="live2dWrap">
+        <canvas id="live2dCanvas"></canvas>
+        <div class="avatar-badge">Live2D · moc2 / moc3</div>
+        <div class="live2d-drop" id="live2dDrop">把模型文件夹拖到这里<br /><small>支持 .model3.json（moc3）与 .model.json（moc2）</small></div>
+      </div>
+      <div class="live2d-copy">
+        <div class="eyebrow">LIVE2D STUDIO</div>
+        <h2>让表情动起来</h2>
+        <p>选择或拖入一个 Live2D 模型文件夹（包含 .model3.json 或 .model.json）。文件只在本机浏览器读取，不会上传。进入本页会自动切到面部捕捉；ARKit 52 表情经自动映射驱动头部、视线、眨眼、眉毛、嘴型与身体摆动。没有摄像头时保持待机动作；也可以开启麦克风口型。</p>
+        <div class="live2d-actions">
+          <button class="btn primary" id="live2dPick">选择模型文件夹</button>
+          <button class="btn" id="live2dDemoMoc2">示例 moc2</button>
+          <button class="btn" id="live2dDemoMoc3">示例 moc3</button>
+          <input type="file" id="live2dFolder" webkitdirectory multiple hidden />
+        </div>
+        <div class="avatar-status" id="live2dStatus">尚未加载模型</div>
+        <div class="live2d-motion">
+          <select id="live2dMotion" aria-label="动作组"></select>
+          <button class="btn" id="live2dPlay">播放动作</button>
+        </div>
+        <div class="live2d-exprs" id="live2dExprs"></div>
+        <p class="mode-tip">Live2D Cubism Core 与模型受 Live2D 许可约束，不随开源仓库分发；本地放置方式见 docs/LIVE2D_SETUP.md。</p>
+      </div>
+    </section>
+
+    <section class="page page-particles" data-page="2">
+      <div id="particleRoot" class="particle-root"></div>
+    </section>
+  </main>
+
+  <aside class="panel" id="panel">
+    <section class="block camera-block" id="cameraBlock">
+      <div class="block-head">
+        <span>摄像头</span>
+        <span class="hint" id="cameraStatusHint">未授权</span>
+      </div>
+      <div class="camera-row">
+        <select id="cameraSelect" aria-label="选择摄像头"><option value="">默认摄像头</option></select>
+        <button class="btn ghost small" id="cameraRefresh" type="button">请求 / 刷新</button>
+      </div>
+      <p class="mode-tip" id="cameraStatus">首次使用请请求摄像头权限；有多个摄像头时可在这里选择。最小化或被遮挡时仍可后台检测，手保持在摄像头画面内即可控制前台鼠标。</p>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <span>捕捉模式</span>
+        <span class="hint" id="delegateHint">本地推理</span>
+      </div>
+      <div class="segmented three" id="modeSwitch"></div>
+      <p class="mode-tip" id="modeHint">在右侧选择捕捉模式，只加载所选服务</p>
+      <p class="mode-tip">模式决定加载哪些检测服务；底部“功能页”决定展示与使用哪些功能。切换模式会卸载旧 Worker；空气鼠标需要手势模式，Live2D 需要面部或手势+面部。</p>
+      <button class="btn ghost stop-btn" id="stopCapture" type="button">停止捕捉</button>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <span>预设手势</span>
+        <span class="hint" id="gesturePresetHint">空气鼠标</span>
+      </div>
+      <div class="segmented six" id="gesturePresets"></div>
+      <p class="mode-tip" id="gestureLegend">默认空气鼠标：食指尖驱动系统鼠标（映射到主屏幕），左右手都能指向并接管；捏合=单击、捏住移动=拖动、快速两次=双击；窗口最小化 / 被遮挡时仍可控制前台；需要本地桥；滑动与头部翻页暂停。</p>
+      <div class="click-gesture-row">
+        <span>系统鼠标左键手势</span>
+        <select id="mouseClickGesture" aria-label="系统鼠标左键手势">
+          <option value="pinch">拇指 + 食指捏合</option>
+          <option value="fist">握拳</option>
+        </select>
+      </div>
+      <div class="toggles">
+        <label class="toggle"><input type="checkbox" id="headSwipeToggle" /><i></i><span>头部左右扭翻页（默认关闭，头部只驱动模型）</span></label>
+        <label class="toggle"><input type="checkbox" id="flipHandsToggle" /><i></i><span>左右手反向（手势与模型）</span></label>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-head"><span>显示</span></div>
+      <div class="toggles">
+        <label class="toggle"><input type="checkbox" id="skeletonToggle" checked /><i></i><span>关键点叠加</span></label>
+        <label class="toggle"><input type="checkbox" id="mirrorToggle" checked /><i></i><span>镜像画面</span></label>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-head"><span>输出与交互</span><span class="hint">本地优先</span></div>
+      <div class="toggles">
+        <label class="toggle"><input type="checkbox" id="obsToggle" /><i></i><span>OBS 透明输出</span></label>
+        <label class="toggle"><input type="checkbox" id="bridgeToggle" /><i></i><span>全局按键桥（跨程序）</span></label>
+        <label class="toggle"><input type="checkbox" id="vmcToggle" /><i></i><span>VMC / OSC 表情输出</span></label>
+        <label class="toggle"><input type="checkbox" id="micToggle" /><i></i><span>麦克风口型（Live2D）</span></label>
+      </div>
+      <p class="mode-tip" id="bridgeStatus">本地桥未启用</p>
+      <p class="mode-tip" id="crossAppHint">跨程序控制请用 start-global.bat 启动无边框桌面窗口；窗口可以最小化或被其他程序盖住，手保持在摄像头画面内即可。</p>
+      <p class="mode-tip" id="micStatus">麦克风口型未启用</p>
+    </section>
+
+    <section class="block">
+      <div class="block-head"><span>运行状态</span><span class="hint" id="perfHint">Worker</span></div>
+      <div class="perf-box">
+        <div><span>帧率</span><b id="perfFps">—</b></div>
+        <div><span>推理后端</span><b id="perfBackend">—</b></div>
+        <div><span>检测输入</span><b id="perfInput">455 × 256</b></div>
+        <div><span>识别结果</span><b id="perfResult">—</b></div>
+      </div>
+    </section>
+
+    <section class="block actions">
+      <button class="btn ghost" id="snapBtn">保存截图</button>
+      <button class="btn ghost" id="fullBtn">全屏显示</button>
+    </section>
+
+    <p class="footnote">摄像头画面与麦克风音频在本机处理，不上传；MediaPipe 等第三方运行库的指标上报见 THIRD_PARTY_NOTICES.md。粒子库为独立按需模块，离开页面即停止并释放。</p>
+  </aside>
+
+  <div class="hud" id="hud">
+    <span><b id="fps">60</b> FPS</span>
+    <span class="sep"></span>
+    <span id="faceHud"><b id="faceCount">0</b> 张脸</span>
+    <span class="sep" id="faceSep"></span>
+    <span id="handHud"><b id="handCount">0</b> <span id="handUnit">只手</span></span>
+    <span class="sep"></span>
+    <span><span id="gestureLabel">手势</span> <b id="gestureName">—</b></span>
+    <span class="sep"></span>
+    <span><span id="metricLabel">捏合</span> <b id="pinchValue">0.00</b></span>
+  </div>
+
+  <div class="pagebar" id="pagebar">
+    <button class="page-arrow" id="pagePrev" aria-label="上一页" title="上一页">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <div class="page-dots" id="pageDots"></div>
+    <button class="page-arrow" id="pageNext" aria-label="下一页" title="下一页">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>
+    </button>
+  </div>
+  <div class="scene-toast" id="sceneToast" aria-live="polite">
+    <span class="toast-index" id="toastIndex">01 / 03</span>
+    <strong id="toastName">控制台</strong>
+    <span class="toast-source" id="toastSource">切换</span>
+  </div>
+
+  <div class="onboard" id="onboard">
+    <div class="onboard-card">
+      <div class="eyebrow">MOS · MEDIAPIPE · WEBGL · LOCAL FIRST</div>
+      <h1>让身体<br />成为控制器</h1>
+      <p class="lead">MOS 默认是空气鼠标（控制整台电脑）：食指移动系统鼠标，捏合单击 / 按住拖动 / 双击；左右手都能指向并接管，窗口最小化 / 被遮挡时仍可控制前台。也可以进入 Live2D 让表情和头部驱动模型，或打开粒子库玩内置粒子效果（独立页面，离开即释放）。底部导航在控制台 / Live2D / 粒子库之间切换；右侧选择摄像头、捕捉模式和预设。“指向”只在本应用内（两只手各一个光标），控制电脑请用“鼠标”。只显示关键点，不显示摄像头画面；没有摄像头也可以使用 Live2D 与粒子库。</p>
+      <ul class="features">
+        <li><span>01</span>无边框桌面窗口：底部选页，右侧选摄像头、模式与预设</li>
+        <li><span>02</span>手势+面部同时捕捉：空气鼠标、Live2D 表情可同时进行</li>
+        <li><span>03</span>默认空气鼠标（左右手都能接管）；“指向”为本应用内双光标；头部默认只驱动模型</li>
+        <li><span>04</span>Live2D 与粒子库按需加载；粒子库离开页面即停止并释放资源</li>
+      </ul>
+      <div class="onboard-camera">
+        <div class="onboard-camera-head"><span>选择摄像头</span><span id="onboardCameraStatus">未授权</span></div>
+        <div class="onboard-camera-row">
+          <select id="onboardCameraSelect" aria-label="选择摄像头"><option value="">默认摄像头</option></select>
+          <button class="btn ghost small" id="onboardCameraRefresh" type="button">请求并检测摄像头</button>
+        </div>
+      </div>
+      <div class="onboard-actions">
+        <button class="btn primary" id="startCamera">开启手势捕捉</button>
+        <button class="btn" id="startFace">开启面部捕捉</button>
+        <button class="btn" id="startFusion">手势+面部</button>
+      </div>
+      <div class="onboard-status" id="onboardStatus">首次启动只加载所选功能的模型；Live2D 与粒子库在进入对应页面时按需加载</div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

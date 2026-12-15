@@ -1,0 +1,288 @@
+# Live2D 本地配置指南
+
+MOS 公开仓库**只包含 Live2D 集成代码**（例如 `src/live2d.js` 与相关测试），
+**不包含** Live2D Cubism Core、Live2D 框架打包文件、Live2D 官方示例模型，也不包含任何
+用户模型。这些文件受 Live2D 的专有 / 第三方许可约束，不属于本项目 MIT 许可的覆盖范围，
+因此都被 `.gitignore` 忽略。请在**本机工作副本**中按本指南放好，不要提交到 Git。
+
+本文以 2026-12 的 Live2D 官网与项目代码为准；Live2D 的下载方式、许可和示例模型可能变化，
+请以官方页面为准。本文不构成法律意见。
+
+## 1. 需要准备的文件
+
+| 本地路径 | 作用 | 从哪里获取 | 是否提交 |
+| --- | --- | --- | --- |
+| `vendor/live2d/live2dcubismcore.min.js` | moc3（Cubism 3/4）运行核心 | Live2D 官方 Cubism SDK for Web | 否（已忽略） |
+| `vendor/live2d/live2d.min.js` | moc2（Cubism 2.1）运行核心 | 遗留运行库，不再由官方分发；见下文 | 否（已忽略） |
+| `vendor/live2d4.js` | 本机构建的 Cubism 4 前端打包（pixi.js + pixi-live2d-display + Cubism Web Framework） | 按第 3 节在本机构建 | 否（已忽略） |
+| `vendor/live2d2.js` | 本机构建的 Cubism 2 前端打包（pixi.js + pixi-live2d-display） | 按第 3 节在本机构建 | 否（已忽略） |
+| `test/assets/live2d/haru/haru_greeter_t03.model3.json` 及同目录资源 | “示例 moc3”按钮 | Live2D 官方示例（Haru） | 否（已忽略） |
+| `test/assets/live2d/shizuku/shizuku.model.json` 及同目录资源 | “示例 moc2”按钮 | Live2D 官方示例（Shizuku） | 否（已忽略） |
+| 你自己的模型文件夹（含 `.model3.json` 或 `.model.json`） | 驱动自己的模型 | 你自备 | 否（不要提交） |
+
+仓库里没有这些文件时，应用仍可正常打开控制台与粒子库；Live2D 页会在加载模型时报错。
+示例按钮与 `?model=` 都会因为缺少文件而失败，这是预期行为。
+
+## 2. 第一步：获取 Cubism Core
+
+### 2.1 moc3 核心（必需）
+
+1. 打开官方下载页：<https://www.live2d.com/en/sdk/download/web/>。
+2. 阅读并同意 Live2D Proprietary Software License Agreement 与 Live2D Open Software
+   License Agreement（下载 / 使用即视为同意）。
+3. 下载 Cubism SDK for Web，解压。
+4. 在 SDK 中找到 `Core/live2dcubismcore.min.js`（文件名可能是 `.min.js` 或 `.js`；
+   应用加载的是 `./vendor/live2d/live2dcubismcore.min.js`）。
+5. 把它复制到：
+
+   ```text
+   vendor/live2d/live2dcubismcore.min.js
+   ```
+
+注意：
+
+- Cubism Core 不发布在 Live2D 的 GitHub 上，按官方说明只随 SDK 包提供。不要从不明来源
+  复制核心文件；也不要在生产环境直接引用第三方 CDN 上的 Core。
+- 当前项目的本地打包基于 `pixi-live2d-display@0.4.0` 的 Cubism 4 入口，建议使用与之匹配的
+  Cubism 4 核心。Live2D 官网现在可能默认提供较新的 Cubism 5 SDK；若你使用较新的 Core，
+  请先验证 moc3 能否正常加载。**不保证任意 SDK 版本与旧框架组合都兼容**；如加载失败，
+  换用 Cubism 4 时代的 Core，或自行更新本地打包所依赖的框架版本。
+- Core 文件受 Live2D 专有许可约束，不能当作 MIT 代码再分发；不要提交、不要打包进公开
+  发布物，除非你已确认符合 Live2D 的条款（另见第 7 节）。
+
+### 2.2 moc2 核心（可选，仅 moc2 模型需要）
+
+`vendor/live2d/live2d.min.js` 是旧的 Cubism 2.1 运行库。Live2D 自 2019-09-04 起已停止从
+官网分发；`pixi-live2d-display` 的文档提到社区镜像，但并非官方渠道，其再分发条款也不明确。
+
+- 如果只有 moc3 模型：**跳过这一步**，不要创建 `live2d.min.js`。
+- 如果确实要加载 moc2 模型：请自行确认你对该运行库拥有合法使用权，再放置到
+  `vendor/live2d/live2d.min.js`。本仓库不提供该文件，也不对其获取方式作任何保证。
+- 缺少该文件时，加载 moc2 模型会报“无法加载 Live2D 运行库”；moc3 不受影响。
+
+## 3. 第二步：在本机构建 `live2d4.js` / `live2d2.js`
+
+公开仓库不提交这两个打包文件，原因见 `THIRD_PARTY_NOTICES.md` 第 3.3 节：
+
+- `live2d4.js` 除 pixi.js / pixi-live2d-display（MIT）外，还内嵌了 Cubism Web Framework
+  （Live2D Cubism Components，适用 Live2D Open Software License，不是 MIT）；打包后无法
+  完整保留 Live2D 的声明。
+- `live2d2.js` 只包含 pixi.js / pixi-live2d-display 与 Cubism 2.1 补丁，但依赖已停止
+  分发的 `live2d.min.js`。
+
+因此推荐在**本机**用 npm 依赖重新构建，生成物只用于本地运行，不提交、不再分发。
+
+### 3.1 安装依赖
+
+在仓库根目录执行：
+
+```powershell
+npm install
+```
+
+`package.json` 的 devDependencies 已包含 `pixi.js`、`pixi-live2d-display` 与 `esbuild`。
+当前版本为 `pixi.js@6.5.10`、`pixi-live2d-display@0.4.0`、`esbuild@0.28.2`；请保持
+`pixi.js` 为 6.x、`pixi-live2d-display` 为 0.4.x。
+
+### 3.2 构建脚本
+
+在仓库根目录创建 `scripts/build-live2d.mjs`（该脚本本身是本项目工具代码，可以保留在仓库；
+不要提交它生成的 `vendor/live2d4.js`、`vendor/live2d2.js`）：
+
+```js
+// 本地构建 Live2D 前端打包：node scripts/build-live2d.mjs
+// 生成 vendor/live2d4.js 与 vendor/live2d2.js；生成物已在 .gitignore 中，请勿提交。
+import { build } from 'esbuild';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = join(root, 'vendor');
+const entryDir = join(outDir, '.live2d-entry');
+
+const variants = [
+  {
+    out: 'live2d4.js',
+    spec: 'pixi-live2d-display/cubism4',
+    notice:
+      'Includes Live2D Cubism Components (Cubism Web Framework), Copyright (c) Live2D Inc.; ' +
+      'subject to the Live2D Open Software License Agreement: ' +
+      'https://www.live2d.com/eula/live2d-open-software-license-agreement_en.html',
+  },
+  {
+    out: 'live2d2.js',
+    spec: 'pixi-live2d-display/cubism2',
+    notice:
+      'Includes pixi.js and pixi-live2d-display (MIT); ' +
+      'requires the Live2D Cubism 2.1 runtime (live2d.min.js) separately.',
+  },
+];
+
+await mkdir(entryDir, { recursive: true });
+try {
+  for (const { out, spec, notice } of variants) {
+    const entry = join(entryDir, `${out}.mjs`);
+    await writeFile(
+      entry,
+      `import * as PIXI from 'pixi.js';\nimport { Live2DModel } from '${spec}';\nexport { PIXI, Live2DModel };\n`,
+    );
+    await build({
+      entryPoints: [entry],
+      bundle: true,
+      format: 'esm',
+      minify: true,
+      outfile: join(outDir, out),
+      absWorkingDir: root,
+      nodePaths: [join(root, 'node_modules')],
+      legalComments: 'inline',
+      banner: { js: `/*! ${notice} */` },
+      logLevel: 'info',
+    });
+    console.log(`built vendor/${out}`);
+  }
+} finally {
+  await rm(entryDir, { recursive: true, force: true });
+}
+```
+
+运行：
+
+```powershell
+node scripts/build-live2d.mjs
+```
+
+预期生成：
+
+- `vendor/live2d4.js` ≈ 0.66 MB
+- `vendor/live2d2.js` ≈ 0.59 MB
+
+两者都导出 `{ PIXI, Live2DModel }`，`src/live2d.js` 会按模型类型动态 `import()` 对应文件，
+并按需先加载 `vendor/live2d/live2dcubismcore.min.js` 或 `vendor/live2d/live2d.min.js`。
+
+如果后续仓库提供了 `npm run build:live2d`，直接运行该命令即可；脚本内容应与上等价。
+构建出的 bundle 仍包含 Live2D 相关代码，请仅在本机使用；不要提交，也不要在未确认
+Live2D 条款前再分发。
+
+## 4. 第三步：准备模型
+
+### 4.1 官方示例模型（让“示例 moc3 / 示例 moc2”按钮可用）
+
+1. 打开 Live2D 免费示例页：<https://www.live2d.com/en/learn/sample/>。
+2. 阅读并同意 Live2D Free Material License Agreement 与 Terms of Use for Live2D Cubism
+   Sample Data（<https://www.live2d.com/en/learn/sample/model-terms/>）。
+3. 下载 Haru 与 Shizuku 示例。
+4. 解压后放到应用期望的位置：
+
+   ```text
+   test/assets/live2d/haru/haru_greeter_t03.model3.json   ← “示例 moc3”
+   test/assets/live2d/shizuku/shizuku.model.json          ← “示例 moc2”
+   ```
+
+   模型 JSON 中引用的贴图、物理、动作、表情、音频等相对路径资源必须与 JSON 位于同一
+   模型目录树下；保持官方示例的目录结构即可。不同版本的示例包文件名可能略有差异，
+   必要时调整目录，使上面两个 JSON 路径成立。
+
+5. 若模型目录里没有 Shizuku 的 moc2 核心（`vendor/live2d/live2d.min.js`），moc2 示例仍会
+   失败；moc3 示例只依赖 `live2dcubismcore.min.js` 与 `vendor/live2d4.js`。
+
+### 4.2 使用自己的模型
+
+- 在 Live2D 页点击“选择模型文件夹”，选择包含 `.model3.json`（moc3）或 `.model.json`
+  （moc2）的那一层目录；也可以把整个模型文件夹拖到页面上。文件只在浏览器内读取，不会上传。
+- 也可以把模型放在站点目录下（例如 `test/assets/live2d/user/<你的模型>/`，该路径已忽略），
+  然后通过 `?model=<相对或绝对 URL>` 加载，例如
+  `?model=./test/assets/live2d/user/my-model/model3.json`。
+- 也可以把模型放在任意本地目录，通过文件夹选择 / 拖拽加载。
+- 不要提交自己的模型，除非你拥有对应的分发权；私有 / 第三方角色模型尤其不要放入公开仓库
+  或公开发布的截图中。
+
+### 4.3 直接触发示例
+
+当前实现支持在 URL 中带 `live2d=demo3`（moc3 / Haru）或 `live2d=demo2`（moc2 / Shizuku），
+加载对应示例模型；具体参数以当前版本页面为准。缺少模型文件时会加载失败，请先完成 4.1。
+
+## 5. 验证
+
+1. 启动本地服务：`npm start`，打开 <http://127.0.0.1:4173/>。
+2. 进入 Live2D 页，点击“示例 moc3”。应显示模型；状态栏给出模型名、表情与动作组数量。
+3. 点击“示例 moc2”（需要 Shizuku 与 `live2d.min.js`）。应能切换并显示 moc2 模型。
+4. 选择 / 拖入自己的模型文件夹，确认表情按钮与动作组出现。
+5. 开启面部捕捉后，头部与表情应驱动模型参数；没有摄像头时模型应保持待机动作。
+6. 确认 Git 忽略生效：
+
+   ```powershell
+   git status --short
+   git status --ignored --short
+   ```
+
+   `vendor/live2d/`、`vendor/live2d4.js`、`vendor/live2d2.js`、`test/assets/live2d/` 不应出现在
+   已跟踪文件里；`git status --ignored` 中可见它们被忽略。
+
+### 常见报错
+
+- **“无法加载 Live2D 运行库：./vendor/live2d/live2dcubismcore.min.js”**：Core 文件缺失或
+  路径不对；按第 2.1 节放置。
+- **“Could not find Cubism 4 runtime / live2dcubismcore.js”**：`live2d4.js` 没加载或 Core 脚本
+  加载失败；确认文件存在、文件名精确、浏览器控制台没有 404。
+- **“Failed to start up Cubism 4 framework”**：Core 与 `live2d4.js` 中的 Cubism 4 框架版本
+  不兼容；换用 Cubism 4 时代的 Core，或调整本地构建使用的框架版本。
+- **moc2 模型报“无法加载 Live2D 运行库：./vendor/live2d/live2d.min.js”**：未放置遗留的
+  Cubism 2.1 运行库；如不使用 moc2，可忽略。
+- **模型加载失败 / 贴图空白**：检查 `.model3.json` / `.model.json` 是否与所有引用资源一起
+  放在正确目录；路径区分大小写时需完全匹配。
+- **替换文件后仍是旧效果**：`vendor/` 被静态服务设为长期缓存；硬刷新或重启 `npm start`。
+
+### 测试
+
+- `test/live2d.mjs` 使用官方示例（Haru / Shizuku），需要第 4.1 节的文件与相应 Core。
+- `test/live2d-follow.mjs`、`test/auto-map.mjs`、`test/mic.mjs`、`test/perf.mjs` 使用
+  Haru / Shizuku 示例模型，并且需要 `test/assets/face1.y4m` 假摄像头视频。
+- 公开仓库同时不提供 `test/assets/*.y4m` 测试视频；请在本地按测试文件说明准备，或跳过依赖
+  本地素材的用例。测试脚本已改用 `path.resolve('test/assets/...')` 与 `CHROME_PATH` 环境变量，
+  不再硬编码本机路径；Chrome/Edge 仍需要本机安装。
+- `npm test` 默认不包含 Live2D 用例（但包含若干需要 y4m 的假摄像头用例）；`npm run test:camera`
+  包含 `test/live2d.mjs` 与 `test/live2d-follow.mjs`；`npm run test:all` 串行运行全部用例
+  （含粒子库）。
+
+## 6. 目录与忽略关系
+
+本地放好后，工作区大致如下（被忽略的文件在仓库中不存在）：
+
+```text
+vendor/
+  live2d/
+    live2dcubismcore.min.js   # 忽略（专有）
+    live2d.min.js             # 忽略（遗留；可选）
+  live2d4.js                  # 忽略（本机构建）
+  live2d2.js                  # 忽略（本机构建）
+test/assets/live2d/
+  haru/...                    # 忽略（官方示例）
+  shizuku/...                 # 忽略（官方示例）
+  user/...                    # 忽略（自备 / 私有模型）
+```
+
+如果误把这些文件 `git add` 了，请用 `git rm --cached` 撤销并检查 `.gitignore`；相关条目见
+`docs/OPEN_SOURCE.md` 第 8 节。
+
+## 7. 许可提醒
+
+- **本仓库不包含 Live2D 运行库、框架打包或模型**，也不对它们提供任何授权。`LICENSE` 中的
+  MIT 只覆盖 MOS 自有代码。
+- **Cubism Core** 适用 Live2D Proprietary Software License Agreement；它是专有软件，不是
+  开源软件。Live2D 对“Redistributable Code”的再分发有条件；对可加载任意模型的
+  “Expandable Application”还要求事先审核与特别出版许可（个人 / 小规模企业也不例外）。
+  如果你要发布打包版、在线演示或商业产品，请先确认 Live2D 的出版 / 扩张应用条款。
+- **Cubism Web Framework** 适用 Live2D Open Software License Agreement；它也不是 MIT。
+  本地构建的 `live2d4.js` 仅用于本机运行，不要当作 MIT 代码再分发。
+- **官方示例模型**（Haru / Shizuku）适用 Free Material License 与 Sample Data Terms：
+  - 使用时需按条款标注版权声明。较长场景可用：
+    “This content uses sample data owned and copyrighted by Live2D Inc. The sample data are
+    utilized in accordance with terms and conditions set by Live2D Inc. This content itself
+    is created at the author's sole discretion.”
+    简短场景可用：“This content uses sample data owned and copyrighted by Live2D Inc.”
+  - Shizuku 有单独条件：直接使用，不要修改名字或设定；示例中的音频数据另有使用 / 分发限制。
+  - 示例数据是否可随项目再分发并不明确；本仓库选择不包含它们。
+- **用户模型**的版权归原作者所有；请自行确认你获得的模型是否允许在 Live2D 运行、录制、
+  直播或公开演示。不要提交、不要公开传播他人的私有模型。
+- 若对许可有疑问，请直接咨询 Live2D 官方或专业法律顾问；不要仅凭本文做商业发布决定。

@@ -1,0 +1,58 @@
+{
+  "name": "mos",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "MOS - 本地动态捕捉工作台：空气鼠标、Live2D 与粒子库",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/U1s1-king/MOS.git"
+  },
+  "homepage": "https://github.com/U1s1-king/MOS#readme",
+  "bugs": {
+    "url": "https://github.com/U1s1-king/MOS/issues"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "studio": "node server.mjs",
+    "desktop": "python scripts/desktop_shell.py",
+    "global": "wscript scripts/desktop_shell.vbs",
+    "global:chrome": "node scripts/launch-global.mjs",
+    "setup:desktop": "python -m pip install pywebview",
+    "bridge": "node bridge/server.mjs",
+    "test": "node test/no-emoji.mjs && node test/app.mjs && node test/sidebar.mjs && node test/control.mjs && node test/gesture-presets.mjs && node test/interaction-defaults.mjs && node test/click-quality.mjs && node test/two-hand.mjs && node test/background-mouse.mjs && node test/pointer.mjs && node test/mouse-os.mjs && node test/real-swipe.mjs && node test/camera-select.mjs && node test/particles.mjs && node test/features.mjs",
+    "test:camera": "node test/features.mjs && node test/camera-pages.mjs && node test/multiface.mjs && node test/live2d.mjs && node test/live2d-follow.mjs",
+    "test:output": "node test/output.mjs",
+    "test:auto": "node test/auto-map.mjs && node test/mic.mjs",
+    "test:perf": "node test/perf.mjs",
+    "test:features": "node test/features.mjs",
+    "test:follow": "node test/live2d-follow.mjs",
+    "test:sidebar": "node test/sidebar.mjs",
+    "test:ui": "node test/app.mjs && node test/sidebar.mjs",
+    "test:cache": "node test/cache.mjs",
+    "test:bridge": "node test/bridge-auto.mjs",
+    "test:bridge-gestures": "node test/bridge-gestures.mjs",
+    "test:presets": "node test/gesture-presets.mjs",
+    "test:pointer": "node test/pointer.mjs",
+    "test:mouse-os": "node test/mouse-os.mjs",
+    "test:real-swipe": "node test/real-swipe.mjs",
+    "test:camera-select": "node test/camera-select.mjs",
+    "test:interaction-defaults": "node test/interaction-defaults.mjs",
+    "test:background-mouse": "node test/background-mouse.mjs",
+    "test:click-quality": "node test/click-quality.mjs",
+    "test:two-hand": "node test/two-hand.mjs",
+    "test:particles": "node test/particles.mjs",
+    "test:all": "node test/no-emoji.mjs && node test/app.mjs && node test/sidebar.mjs && node test/control.mjs && node test/gesture-presets.mjs && node test/interaction-defaults.mjs && node test/click-quality.mjs && node test/two-hand.mjs && node test/background-mouse.mjs && node test/pointer.mjs && node test/mouse-os.mjs && node test/real-swipe.mjs && node test/camera-select.mjs && node test/particles.mjs && node test/features.mjs && node test/camera-pages.mjs && node test/multiface.mjs && node test/live2d.mjs && node test/live2d-follow.mjs && node test/auto-map.mjs && node test/mic.mjs && node test/perf.mjs && node test/output.mjs && node test/cache.mjs && node test/bridge-auto.mjs && node test/bridge-gestures.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "kalidokit": "^1.1.5",
+    "pixi-live2d-display": "^0.4.0",
+    "pixi.js": "^6.5.10",
+    "puppeteer-core": "^24.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  }
+}

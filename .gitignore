@@ -1,0 +1,30 @@
+# dependencies
+node_modules/
+
+# local runtime / profiles / logs
+.desktop-profile/
+.chrome-mocap-profile/
+.certs/
+*.log
+out/
+_osf.json
+
+# test artifacts and local media (not shipped; see docs/OPEN_SOURCE.md)
+test/shots/
+test/assets/
+
+# Live2D proprietary runtime + frameworks are supplied locally (see docs/LIVE2D_SETUP.md)
+vendor/live2d/
+vendor/live2d2.js
+vendor/live2d4.js
+vendor/.live2d-entry/
+
+# temporary particle-dev harness (not part of the app)
+/_particles-test*
+
+# python / editor / OS
+__pycache__/
+*.pyc
+.vscode/
+.DS_Store
+Thumbs.db

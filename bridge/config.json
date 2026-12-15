@@ -1,0 +1,6 @@
+{
+  "wsPort": 8765,
+  "oscHost": "127.0.0.1",
+  "oscPort": 39539,
+  "debounceMs": 60
+}

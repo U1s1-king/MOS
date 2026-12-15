@@ -1,0 +1,2751 @@
+// MOS：摄像头 → 手势 / 多脸 → 空气鼠标 + 页面翻页 + Live2D + 粒子库
+import { HandTracker, FaceTracker, HAND_CONNECTIONS } from './tracking.js';
+import { PAGES, LIVE2D_PAGE, PARTICLES_PAGE } from './pages.js';
+import { FEATURE_ORDER, FEATURE_SERVICES, featureMeta, IDLE_MODE } from './services/feature-services.js';
+import { createVisionService } from './services/vision-service.js';
+import { GESTURE_PRESET_ORDER, GESTURE_PRESETS } from './services/gesture-presets.js';
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const pad2 = (n) => String(n).padStart(2, '0');
+
+const lastText = new Map();
+const lastDisplay = new Map();
+const lastWidth = new Map();
+
+function setText(id, text) {
+  const value = String(text);
+  if (lastText.get(id) === value) return;
+  lastText.set(id, value);
+  const el = $(id);
+  if (el) el.textContent = value;
+}
+
+function setDisplay(id, value) {
+  if (lastDisplay.get(id) === value) return;
+  lastDisplay.set(id, value);
+  const el = $(id);
+  if (el) el.style.display = value;
+}
+
+function setBarWidth(id, pct) {
+  const value = `${pct}%`;
+  if (lastWidth.get(id) === value) return;
+  lastWidth.set(id, value);
+  const el = $(id);
+  if (el) el.style.width = value;
+}
+
+const GESTURE_LABEL = {
+  None: '未识别',
+  Closed_Fist: '握拳',
+  Open_Palm: '张开手掌',
+  Pointing_Up: '食指指向',
+  Thumb_Down: '拇指下压',
+  Thumb_Up: '点赞',
+  Victory: '胜利',
+  ILoveYou: '爱你',
+};
+
+// 底部 Dock 功能页图标（内联 SVG）
+const PAGE_ICONS = {
+  console: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  live2d: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 18l5-5 3 3 3-3 5 5"/>',
+  particles: '<path d="M12 3l1.7 5.1L19 10l-5.3 1.9L12 17l-1.7-5.1L5 10l5.3-1.9L12 3z"/><path d="M18.5 15.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7.7-2.1z"/>',
+};
+
+const MODE_LABEL = Object.fromEntries(FEATURE_ORDER.map((id) => [id, FEATURE_SERVICES[id].label]));
+MODE_LABEL[IDLE_MODE] = '未开启';
+
+const params = new URLSearchParams(location.search);
+const mouseGestureConfig = (() => {
+  let click = params.get('click');
+  if (click !== 'fist' && click !== 'pinch') {
+    click = null;
+    try {
+      const saved = localStorage.getItem('mocap.mouseClickGesture');
+      if (saved === 'fist' || saved === 'pinch') click = saved;
+    } catch {}
+    if (!click) click = 'pinch';
+  }
+  return { click };
+})();
+const state = {
+  mode: (() => {
+    const m = params.get('mode');
+    if (m === 'pointer' || m === 'idle' || !m) return IDLE_MODE;
+    return FEATURE_ORDER.includes(m) ? m : IDLE_MODE;
+  })(),
+  page: clamp(parseInt(params.get('page') || '0', 10) || 0, 0, PAGES.length - 1),
+  mirror: params.get('mirror') !== '0',
+  skeleton: params.get('skeleton') !== '0',
+  video: false,
+  gesturePreset: (() => {
+    const p = params.get('preset');
+    if (GESTURE_PRESET_ORDER.includes(p)) return p;
+    try {
+      // 新 key：旧的“标准”默认值不会覆盖新的空气鼠标默认逻辑
+      const saved = localStorage.getItem('mocap.gesturePreset2');
+      if (saved && saved !== 'off' && GESTURE_PRESET_ORDER.includes(saved)) return saved;
+    } catch {}
+    return 'mouse';
+  })(),
+  headSwipe: params.get('head') === '1' ? true : (() => {
+    try { return localStorage.getItem('mocap.headSwipe') === '1'; } catch { return false; }
+  })(),
+  flipHands: params.get('flipHands') === '1' ? true : (() => {
+    try { return localStorage.getItem('mocap.flipHands') === '1'; } catch { return false; }
+  })(),
+  mouseClickGesture: mouseGestureConfig.click,
+  obs: params.get('obs') === '1',
+  cameraId: (() => {
+    try { return localStorage.getItem('mocap.cameraId') || ''; } catch { return ''; }
+  })(),
+  cameraDevices: [],
+  cameraPermission: 'unknown',
+  camera: false,
+  tracking: false,
+};
+
+const video = $('cam');
+const overlay = $('overlay');
+const octx = overlay.getContext('2d');
+const flashEl = $('flash');
+const onboard = $('onboard');
+const onboardStatus = $('onboardStatus');
+const statusDot = $('statusDot');
+const statusText = $('statusText');
+const pointerCursorEls = [$('pointerCursor'), $('pointerCursor2')].filter(Boolean);
+
+let tracker = null;
+let faceTracker = null;
+let stream = null;
+
+let activeHands = [];
+let activeFaces = [];
+let prevGestures = new Map();
+
+let pageIndex = state.page;
+let toastHideTimer = 0;
+let lastSwitchAt = 0;
+let lastAppSwitch = 0;
+let lastTabSwitch = 0;
+let headArmed = true;
+let headTurnSince = 0;
+
+let workOff = null;
+let workCtx = null;
+let workCanvas = null;
+let workW = 455;
+let workH = 256;
+
+let lastDetect = 0;
+let lastFaceSeen = 0;
+let resultInterval = 16;
+let lastAdaptAt = 0;
+let adaptCandidate = 0;
+let adaptCount = 0;
+// 主线程 MediaStreamTrackProcessor 泵：直接读摄像头轨道，不依赖页面 rAF。
+// Chrome/WebView2 不允许把 MediaStreamTrack 传给 Worker，所以泵在主线程、推理仍在 Worker。
+let trackPump = null;
+let trackPumpGen = 0;
+let trackPumpActive = false;
+let featureGeneration = 0;
+let featureLoadSeq = 0;
+let featureLoadPromise = null;
+let featureLoadTarget = '';
+let lastResultAt = 0;
+let lastVisionResultAt = 0;
+let visionResultGap = 33;
+let captureStartedAt = 0;
+let resultSeen = false;
+let visionStallWarned = false;
+let visionResultCount = 0;
+const fingerHist = new Map();
+const palmHist = new Map();
+// 指向模式支持两只手同时指向：每个手一个独立光标 + 独立悬停 / 停留 / 捏合点击状态
+const pointerSlots = pointerCursorEls.map((el) => ({
+  el, handKey: '', target: null, hover: null, dwellStart: 0, dwellArmed: true,
+  pinchArmed: true, lastClickAt: 0, shown: false, lastPointAt: 0, lastSp: null,
+}));
+const systemMouse = {
+  x: 0.5, y: 0.5, hasPos: false, lastMoveAt: 0, handKey: '', warned: false,
+  buttonHeld: false, dragAnchor: null,
+  rawHeld: false, rawSince: 0,
+  pressAt: 0, pressX: 0, pressY: 0, moved: 0, dragging: false,
+  lastTapAt: 0, lastTapX: 0, lastTapY: 0, tapValid: false,
+  tips: new Map(),
+};
+
+let renderFps = 60;
+let fpsAcc = 0;
+let fpsN = 0;
+let lastFrame = performance.now();
+let firstFrameDone = false;
+let lastHud = 0;
+let lastPanels = 0;
+let lastHtml = {};
+
+let live2dView = null;
+let live2dInitPromise = null;
+let live2dLoaded = false;
+// 粒子库：独立模块 + 独立页面，进入时才动态 import；离开页面立即 destroy 释放 WebGL/监听器
+let particleLib = null;
+let particleLoadPromise = null;
+let particleToken = 0;
+
+// 跨程序按键桥默认开启：静态服务会自动拉起 bridge/server.mjs；用 ?bridge=0 可关闭
+const bridge = { enabled: params.get('bridge') !== '0', connected: false, ws: null, timer: 0, retries: 0 };
+const lastBridgeActions = [];
+const bridgeAcks = [];
+const mouseLog = [];
+let vmcEnabled = false;
+let lastVmcAt = 0;
+let keyGuardUntil = 0;
+let micEnabled = false;
+let micStream = null;
+let micCtx = null;
+let micAnalyser = null;
+let micData = null;
+let audioLevel = 0;
+
+const cssSize = { w: window.innerWidth, h: window.innerHeight, dpr: Math.min(2, window.devicePixelRatio || 1) };
+
+/* ============================================================
+ *  UI 构建
+ * ============================================================ */
+
+function buildUI() {
+  initCameraUI();
+  pollDesktopShell();
+  const desktopLaunch = params.get('desktop') === '1';
+  const globalLaunch = params.get('global') === '1' || desktopLaunch;
+  const launchBadge = $('launchBadge');
+  if (launchBadge) {
+    launchBadge.hidden = false;
+    launchBadge.textContent = desktopLaunch ? '桌面模式' : globalLaunch ? '跨程序模式' : '普通页面';
+    launchBadge.classList.toggle('plain', !globalLaunch);
+    launchBadge.title = desktopLaunch
+      ? '无边框桌面窗口；最小化或被其他程序覆盖时仍可后台检测与控制鼠标'
+      : globalLaunch
+        ? '独立应用窗口；可被 PPT 等覆盖，最小化后仍可后台检测'
+        : '跨程序控制请用 start-global.bat 或 npm run global 启动桌面窗口';
+  }
+  const crossAppHint = $('crossAppHint');
+  if (crossAppHint) {
+    crossAppHint.textContent = desktopLaunch
+      ? '桌面模式：无边框窗口可最小化或被其他程序覆盖，手保持在摄像头画面内即可继续控制前台；方向键、鼠标由本地桥注入。'
+      : globalLaunch
+        ? '跨程序模式：窗口可最小化或被其他程序覆盖，手保持在摄像头画面内即可继续控制前台；方向键、鼠标由本地桥注入。'
+        : '当前是普通页面：切到其他标签页时轨道泵仍会继续检测，但系统鼠标控制建议用 start-global.bat 的桌面窗口。';
+  }
+
+  // 底部页面导航（旧顶栏 / 侧栏已移除，窗口按钮与页面标题整合进无边框标题栏）
+  const dots = $('pageDots');
+  PAGES.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.className = 'page-dot';
+    b.dataset.page = String(i);
+    b.innerHTML = `<span class="page-dot-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${PAGE_ICONS[p.id] || ''}</svg></span><em>${pad2(i + 1)}</em><span>${p.name}</span><small>${p.sub}</small>`;
+    b.addEventListener('click', () => applyPage(i, { source: '底部导航' }));
+    dots.appendChild(b);
+  });
+  $('pagePrev').addEventListener('click', () => applyPage(pageIndex - 1, { source: '上一页按钮', dir: -1 }));
+  $('pageNext').addEventListener('click', () => applyPage(pageIndex + 1, { source: '下一页按钮', dir: 1 }));
+
+  // 驱动方式：按钮从功能服务注册表生成
+  const modeSwitch = $('modeSwitch');
+  if (modeSwitch) {
+    modeSwitch.innerHTML = FEATURE_ORDER.map((id) =>
+      `<button type="button" data-mode="${id}">${FEATURE_SERVICES[id].label}</button>`).join('');
+    modeSwitch.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => setMode(btn.dataset.mode));
+    });
+  }
+  const presetWrap = $('gesturePresets');
+  if (presetWrap) {
+    presetWrap.innerHTML = GESTURE_PRESET_ORDER.map((id) =>
+      `<button type="button" data-preset="${id}">${GESTURE_PRESETS[id].label}</button>`).join('');
+    presetWrap.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => setGesturePreset(btn.dataset.preset));
+    });
+  }
+  const headToggle = $('headSwipeToggle');
+  if (headToggle) {
+    headToggle.checked = state.headSwipe;
+    headToggle.addEventListener('change', () => {
+      state.headSwipe = headToggle.checked;
+      try { localStorage.setItem('mocap.headSwipe', state.headSwipe ? '1' : '0'); } catch {}
+      headArmed = true;
+      headTurnSince = 0;
+      setStatus(state.headSwipe
+        ? `头部翻页：${['standard', 'hands', 'pageOnly'].includes(state.gesturePreset) ? '已开启' : '已开启（提示：当前预设不响应头部，请切到标准 / 左右手 / 仅翻页）'}`
+        : '头部翻页已关闭：头部只驱动面部模型');
+    });
+  }
+  const flipToggle = $('flipHandsToggle');
+  if (flipToggle) {
+    flipToggle.checked = state.flipHands;
+    flipToggle.addEventListener('change', () => {
+      state.flipHands = flipToggle.checked;
+      try { localStorage.setItem('mocap.flipHands', state.flipHands ? '1' : '0'); } catch {}
+      activeHands = flipHandSet(activeHands);
+      fingerHist.clear();
+      palmHist.clear();
+      headArmed = true;
+      headTurnSince = 0;
+      setStatus(`左右手判定：${state.flipHands ? '已反向（模型与手势）' : '默认'}`);
+    });
+  }
+  const clickSel = $('mouseClickGesture');
+  if (clickSel) {
+    clickSel.value = state.mouseClickGesture;
+    clickSel.addEventListener('change', () => {
+      state.mouseClickGesture = clickSel.value === 'pinch' ? 'pinch' : 'fist';
+      try { localStorage.setItem('mocap.mouseClickGesture', state.mouseClickGesture); } catch {}
+      resetSystemMouse();
+      setStatus(`系统鼠标左键手势：${state.mouseClickGesture === 'pinch' ? '拇指+食指捏合（按住可拖动）' : '握拳（按住可拖动）'}`);
+    });
+  }
+  syncGesturePresetUI();
+
+  // 显示开关
+  const skel = $('skeletonToggle');
+  skel.checked = state.skeleton;
+  skel.addEventListener('change', () => { state.skeleton = skel.checked; });
+  const mirror = $('mirrorToggle');
+  mirror.checked = state.mirror;
+  mirror.addEventListener('change', () => {
+    state.mirror = mirror.checked;
+    video.classList.toggle('unmirrored', !state.mirror);
+  });
+  video.classList.toggle('unmirrored', !state.mirror);
+  // OBS 透明 / 本地桥 / VMC
+  const obs = $('obsToggle');
+  if (obs) {
+    obs.checked = state.obs;
+    obs.addEventListener('change', () => { state.obs = obs.checked; applyObs(); });
+  }
+  const btg = $('bridgeToggle');
+  if (btg) btg.addEventListener('change', () => setBridgeEnabled(btg.checked));
+  const vmc = $('vmcToggle');
+  if (vmc) vmc.addEventListener('change', () => { vmcEnabled = vmc.checked; updateOutputUI(); });
+  applyObs();
+  updateOutputUI();
+
+  // Live2D
+  const l2dPick = $('live2dPick');
+  if (l2dPick) l2dPick.addEventListener('click', () => $('live2dFolder').click());
+  const l2dFolder = $('live2dFolder');
+  if (l2dFolder) l2dFolder.addEventListener('change', () => {
+    const files = Array.from(l2dFolder.files || []);
+    l2dFolder.value = '';
+    if (files.length) loadLive2DFiles(files).catch(() => {});
+  });
+  const l2d2 = $('live2dDemoMoc2');
+  if (l2d2) l2d2.addEventListener('click', () => { loadLive2DDemo('moc2').catch(() => {}); });
+  const l2d3 = $('live2dDemoMoc3');
+  if (l2d3) l2d3.addEventListener('click', () => { loadLive2DDemo('moc3').catch(() => {}); });
+  const l2dPlay = $('live2dPlay');
+  if (l2dPlay) l2dPlay.addEventListener('click', () => {
+    const group = $('live2dMotion')?.value;
+    if (live2dView && group) live2dView.playMotion(group);
+  });
+  const l2dPage = document.querySelector('.page-live2d');
+  if (l2dPage) {
+    l2dPage.addEventListener('dragover', (e) => { e.preventDefault(); l2dPage.classList.add('dragging'); });
+    l2dPage.addEventListener('dragleave', (e) => { if (e.target === l2dPage) l2dPage.classList.remove('dragging'); });
+    l2dPage.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      l2dPage.classList.remove('dragging');
+      const files = await collectDropFiles(e.dataTransfer);
+      if (files.length) loadLive2DFiles(files).catch(() => {});
+    });
+  }
+
+  // 麦克风口型
+  const micToggle = $('micToggle');
+  if (micToggle) micToggle.addEventListener('change', () => setMicEnabled(micToggle.checked));
+  setMicStatus('麦克风口型未启用');
+
+  $('snapBtn').addEventListener('click', snapshot);
+  $('fullBtn').addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.();
+  });
+  $('panelToggle').addEventListener('click', () => $('panel').classList.toggle('hidden'));
+
+  const bindStart = (id, mode) => {
+    const el = $(id);
+    if (el) el.addEventListener('click', () => startCamera(mode).catch(() => fallbackToIdle()));
+  };
+  bindStart('startCamera', 'hand');
+  bindStart('startFace', 'face');
+  bindStart('startFusion', 'fusion');
+  const stopBtn = $('stopCapture');
+  if (stopBtn) stopBtn.addEventListener('click', () => stopCapture(false));
+}
+
+function syncGesturePresetUI() {
+  const preset = GESTURE_PRESETS[state.gesturePreset] || GESTURE_PRESETS.standard;
+  document.querySelectorAll('#gesturePresets button').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.preset === preset.id);
+  });
+  setText('gesturePresetHint', preset.title);
+  setText('gestureLegend', preset.legend);
+  const flip = $('flipHandsToggle');
+  if (flip) flip.checked = state.flipHands;
+  const clickSel = $('mouseClickGesture');
+  if (clickSel) clickSel.value = state.mouseClickGesture;
+  const headToggle = $('headSwipeToggle');
+  if (headToggle) headToggle.checked = state.headSwipe;
+}
+
+function setGesturePreset(id) {
+  if (!GESTURE_PRESETS[id]) return;
+  state.gesturePreset = id;
+  try {
+    localStorage.setItem('mocap.gesturePreset2', id);
+    // 清理旧版本持久化的“标准”，避免老配置干扰新默认
+    localStorage.removeItem('mocap.gesturePreset');
+  } catch {}
+  fingerHist.clear();
+  palmHist.clear();
+  headArmed = true;
+  headTurnSince = 0;
+  lastSwitchAt = 0;
+  lastAppSwitch = 0;
+  lastTabSwitch = 0;
+  hidePointerInteraction();
+  resetSystemMouse();
+  syncGesturePresetUI();
+  setStatus(`预设手势：${GESTURE_PRESETS[id].title}`);
+  // 系统鼠标预设：提前拉起 PowerShell 鼠标助手，避免第一次移动时等启动
+  if (id === 'mouse' && bridge.connected) bridgeSendMouse({ action: 'warm' });
+}
+
+function syncModeUI() {
+  document.querySelectorAll('#modeSwitch button').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === state.mode);
+  });
+  const modeHint = $('modeHint');
+  if (modeHint) modeHint.textContent = featureMeta(state.mode).hint;
+  updateCameraChip();
+}
+
+function setStatus(text, kind = 'ok') {
+  statusText.textContent = text;
+  statusDot.className = 'dot' + (kind === 'busy' ? ' busy' : kind === 'error' ? ' error' : '');
+}
+function setOnboardStatus(text, isError = false) {
+  onboardStatus.textContent = text;
+  onboardStatus.classList.toggle('error', isError);
+}
+function flash(strength = 0.12) {
+  flashEl.style.opacity = String(strength);
+  flashEl.classList.add('on');
+  requestAnimationFrame(() => {
+    flashEl.classList.remove('on');
+    flashEl.style.opacity = '0';
+  });
+}
+function toast(msg) {
+  setStatus(msg);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    if (state.tracking) setStatus(`${labelOfMode(state.mode)} · ${delegateLabel(state.mode)}`);
+    else setStatus('准备就绪');
+  }, 2200);
+}
+let toastTimer = 0;
+function labelOfMode(mode) {
+  return featureMeta(mode).capture;
+}
+
+/* ============================================================
+ *  视觉推理服务（独立 Worker，单功能）
+ * ============================================================ */
+const vision = createVisionService({
+  workerUrl: new URL('./vision-worker.js', import.meta.url),
+  wasmBase: new URL('../vendor/tasks-vision/wasm', import.meta.url).href,
+  models: {
+    hand: new URL('../models/gesture_recognizer.task', import.meta.url).href,
+    face: new URL('../models/face_landmarker.task', import.meta.url).href,
+  },
+  getWorkSize: () => ({ w: workW, h: workH }),
+  onStatus: (text) => {
+    setOnboardStatus(text);
+    setStatus(text, 'busy');
+  },
+  onResult: (msg) => onVisionResult(msg),
+  onError: (err) => console.warn('[vision] service error', err && (err.message || err)),
+});
+
+// 首次进入页面时在浏览器空闲阶段预取 wasm / 模型，回车后不阻塞；第二次之后直接命中的是 HTTP 缓存
+function prefetchVisionAssets() {
+  if (navigator.webdriver || params.get('prefetch') === '0' || navigator.connection?.saveData) return;
+  const urls = [
+    new URL('../vendor/tasks-vision/wasm/vision_wasm_internal.js', import.meta.url).href,
+    new URL('../vendor/tasks-vision/wasm/vision_wasm_internal.wasm', import.meta.url).href,
+    new URL('../models/gesture_recognizer.task', import.meta.url).href,
+    new URL('../models/face_landmarker.task', import.meta.url).href,
+  ];
+  const run = () => {
+    for (const url of urls) {
+      fetch(url, { priority: 'low' }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => {});
+    }
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2500 });
+  else setTimeout(run, 1000);
+}
+
+function visionFlags() {
+  const mode = state.mode;
+  const cameraOn = state.camera && mode !== IDLE_MODE;
+  const wantsHands = mode === 'hand' || mode === 'fusion';
+  const wantsFace = mode === 'face' || mode === 'fusion';
+  return {
+    doHands: cameraOn && wantsHands,
+    doFace: cameraOn && wantsFace,
+    faceEvery: 1,
+    interval: resultInterval,
+  };
+}
+
+function pushVisionConfig() {
+  vision.configure(visionFlags());
+}
+
+function adaptInterval(now, msg) {
+  if (now - lastAdaptAt < 1500 || !msg.ts) return;
+  lastAdaptAt = now;
+  const rtt = Math.max(0, now - msg.ts);
+  const next = rtt < 22 ? 16 : rtt < 38 ? 24 : rtt < 70 ? 33 : 50;
+  if (next === resultInterval) {
+    adaptCandidate = 0;
+    adaptCount = 0;
+    return;
+  }
+  // 需要连续两次得到同一档位才切换，避免延迟在阈值附近反复抖动
+  if (next === adaptCandidate) adaptCount++;
+  else {
+    adaptCandidate = next;
+    adaptCount = 1;
+  }
+  if (adaptCount >= 2) {
+    resultInterval = next;
+    adaptCandidate = 0;
+    adaptCount = 0;
+    pushVisionConfig();
+  }
+}
+
+function delegateLabel(mode) {
+  if (vision.ready) {
+    if (mode === 'hand') return vision.delegates.hands || 'CPU';
+    if (mode === 'face') return vision.delegates.face || 'CPU';
+    if (mode === 'fusion') return [vision.delegates.hands, vision.delegates.face].filter(Boolean).join('+') || 'CPU';
+    return '—';
+  }
+  if (mode === 'hand') return tracker?.delegate || 'GPU';
+  if (mode === 'face') return faceTracker?.delegate || 'GPU';
+  if (mode === 'fusion') return [tracker?.delegate, faceTracker?.delegate].filter(Boolean).join('+') || 'GPU';
+  return '—';
+}
+
+function setupWorkCanvas() {
+  const vw = video.videoWidth || 960;
+  const vh = video.videoHeight || 540;
+  workH = 256;
+  workW = Math.max(256, Math.round((workH * vw) / vh));
+  if (typeof OffscreenCanvas !== 'undefined') {
+    if (!workOff || workOff.width !== workW || workOff.height !== workH) {
+      workOff = new OffscreenCanvas(workW, workH);
+      workCtx = workOff.getContext('2d');
+    }
+  } else {
+    workCanvas = document.createElement('canvas');
+    workCanvas.width = workW;
+    workCanvas.height = workH;
+    workCtx = workCanvas.getContext('2d');
+  }
+}
+
+async function sendVisionFrame(now, mode, doHands, doFace) {
+  if (!vision.ready || vision.busy || !workCtx) return;
+  try {
+    workCtx.drawImage(video, 0, 0, workW, workH);
+    let bitmap;
+    if (workOff) bitmap = workOff.transferToImageBitmap();
+    else bitmap = await createImageBitmap(workCanvas);
+    if (!vision.ready || vision.busy || state.mode !== mode) {
+      try { bitmap.close(); } catch {}
+      return;
+    }
+    if (!vision.detect({ bitmap, ts: now, doHands, doFace })) {
+      try { bitmap.close(); } catch {}
+    }
+  } catch (err) {
+    console.warn('[vision] frame send failed', err);
+  }
+}
+
+function onVisionResult(msg) {
+  if (msg.error) console.warn('[vision]', msg.error);
+  if (Array.isArray(msg.hands) && (state.mode === 'hand' || state.mode === 'fusion')) {
+    activeHands = normalizeHands(msg.hands);
+    if (!msg.hands.length) prevGestures.clear();
+  }
+  if (Array.isArray(msg.faces) && (state.mode === 'face' || state.mode === 'fusion')) {
+    activeFaces = msg.faces;
+    if (msg.faces.length) lastFaceSeen = performance.now();
+  }
+  if (!msg.error) {
+    const nowMs = performance.now();
+    if (lastVisionResultAt) {
+      // 检测变慢（低端 GPU / CPU 回退）时放宽手势时间窗，避免一次挥动跨不到第二次结果
+      const gap = clamp(nowMs - lastVisionResultAt, 1, 2000);
+      visionResultGap = visionResultGap * 0.75 + gap * 0.25;
+    }
+    lastVisionResultAt = nowMs;
+    lastResultAt = nowMs;
+    resultSeen = true;
+    visionResultCount++;
+    processControls(lastResultAt);
+    adaptInterval(lastResultAt, msg);
+  }
+}
+
+function gestureWindowMs() {
+  return clamp(visionResultGap * 2.2, 320, 1400);
+}
+
+async function ensureHandTracker() {
+  if (tracker) return tracker;
+  tracker = new HandTracker();
+  setStatus('加载手势模型…', 'busy');
+  await tracker.init({
+    onStatus: (msg) => { setOnboardStatus(msg); setStatus(msg, 'busy'); },
+  });
+  return tracker;
+}
+async function ensureFaceTracker() {
+  if (faceTracker) return faceTracker;
+  faceTracker = new FaceTracker();
+  setStatus('加载面部模型…', 'busy');
+  await faceTracker.init({
+    onStatus: (msg) => { setOnboardStatus(msg); setStatus(msg, 'busy'); },
+  });
+  return faceTracker;
+}
+/* ============================================================
+ *  摄像头与模式
+ * ============================================================ */
+/* ============================================================
+ *  摄像头授权 / 设备选择
+ * ============================================================ */
+function cameraErrorText(err) {
+  const name = (err && err.name) || '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return '摄像头权限被拒绝：请在浏览器地址栏或系统隐私设置中允许摄像头，再点“请求 / 刷新”';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return '没有检测到摄像头：请连接摄像头后点“请求 / 刷新”';
+  if (name === 'NotReadableError' || name === 'TrackStartError') return '摄像头被其他程序占用或无法启动：请关闭占用摄像头的程序后重试';
+  if (name === 'OverconstrainedError') return '所选摄像头不可用，请重新选择';
+  return '摄像头启动失败：' + ((err && err.message) || name || '未知错误');
+}
+
+function saveCameraId() {
+  try { localStorage.setItem('mocap.cameraId', state.cameraId || ''); } catch {}
+}
+
+function setCameraStatus(text, isError = false) {
+  for (const id of ['cameraStatus', 'onboardCameraStatus']) {
+    const el = $(id);
+    if (!el) continue;
+    el.textContent = text;
+    el.classList.toggle('error', !!isError);
+  }
+  updateCameraChip();
+}
+
+function currentCameraLabel() {
+  const cam = state.cameraId ? state.cameraDevices.find((d) => d.deviceId === state.cameraId) : null;
+  if (cam) return cam.label || '已选择摄像头';
+  if (state.camera) {
+    const track = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
+    const settings = track && track.getSettings ? track.getSettings() : null;
+    const live = settings && state.cameraDevices.find((d) => d.deviceId === settings.deviceId);
+    return (live && live.label) || '摄像头已连接';
+  }
+  if (state.cameraId) return '已保存的摄像头';
+  if (state.cameraDevices.length) return `摄像头（${state.cameraDevices.length}）`;
+  return state.cameraPermission === 'denied' ? '摄像头被拒绝' : '请求摄像头';
+}
+
+function updateCameraChip() {
+  const text = $('cameraChipText');
+  const dot = $('cameraChipDot');
+  const chip = $('cameraChip');
+  const hint = $('cameraStatusHint');
+  const label = currentCameraLabel();
+  if (text) text.textContent = label;
+  if (chip) chip.title = state.camera ? `当前摄像头：${label}（点击选择 / 切换）` : '选择摄像头 / 请求摄像头权限';
+  if (dot) {
+    dot.className = 'camera-chip-dot'
+      + (state.camera ? ' on' : (state.cameraPermission === 'denied' || state.cameraPermission === 'error') ? ' error' : '');
+  }
+  if (hint) {
+    hint.textContent = state.camera ? '已连接'
+      : state.cameraPermission === 'denied' || state.cameraPermission === 'error' ? '未授权'
+        : state.cameraDevices.length ? `${state.cameraDevices.length} 个` : '未授权';
+  }
+}
+
+function syncCameraSelects() {
+  const cams = state.cameraDevices || [];
+  const options = [{ value: '', label: '默认摄像头' + (cams.length ? '' : '（未检测）') }];
+  cams.forEach((d, i) => options.push({ value: d.deviceId, label: d.label || `摄像头 ${i + 1}` }));
+  if (state.cameraId && !cams.some((d) => d.deviceId === state.cameraId)) {
+    options.push({ value: state.cameraId, label: '已保存的摄像头（当前不可用）' });
+  }
+  for (const id of ['cameraSelect', 'onboardCameraSelect']) {
+    const sel = $(id);
+    if (!sel) continue;
+    sel.innerHTML = '';
+    for (const o of options) {
+      const el = document.createElement('option');
+      el.value = o.value;
+      el.textContent = o.label;
+      sel.appendChild(el);
+    }
+    sel.value = options.some((o) => o.value === state.cameraId) ? state.cameraId : '';
+  }
+  updateCameraChip();
+}
+
+async function refreshCameraDevices(announce = false) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+    state.cameraDevices = [];
+    syncCameraSelects();
+    if (announce) setCameraStatus('当前环境不支持摄像头枚举', true);
+    return;
+  }
+  try {
+    const list = await navigator.mediaDevices.enumerateDevices();
+    state.cameraDevices = list.filter((d) => d.kind === 'videoinput');
+  } catch {
+    state.cameraDevices = [];
+  }
+  // 已在捕捉但之前没保存设备 ID 时，把正在用的设备记为选择
+  if (state.camera && !state.cameraId) {
+    const track = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
+    const id = track && track.getSettings ? track.getSettings().deviceId : '';
+    if (id) { state.cameraId = id; saveCameraId(); }
+  }
+  syncCameraSelects();
+  if (announce) {
+    setCameraStatus(state.cameraDevices.length
+      ? `已发现 ${state.cameraDevices.length} 个摄像头，请选择要使用的设备`
+      : '未发现摄像头：请检查摄像头连接和系统隐私权限', state.cameraDevices.length === 0);
+  }
+}
+
+async function requestCameraPermission() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setCameraStatus('当前环境不支持摄像头（需要 localhost / HTTPS）', true);
+    return false;
+  }
+  if (state.camera || state.cameraPermission === 'granted') {
+    await refreshCameraDevices();
+    setCameraStatus(state.cameraDevices.length
+      ? `已授权，发现 ${state.cameraDevices.length} 个摄像头`
+      : '已授权，但未发现摄像头', state.cameraDevices.length === 0);
+    return state.cameraDevices.length > 0;
+  }
+  setCameraStatus('正在请求摄像头权限…');
+  try {
+    const probe = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
+    probe.getTracks().forEach((t) => t.stop());
+    state.cameraPermission = 'granted';
+    await refreshCameraDevices();
+    setCameraStatus(state.cameraDevices.length
+      ? `已授权，发现 ${state.cameraDevices.length} 个摄像头，请选择后开始捕捉`
+      : '已授权，但未发现摄像头', state.cameraDevices.length === 0);
+    return state.cameraDevices.length > 0;
+  } catch (err) {
+    state.cameraPermission = (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) ? 'denied' : 'error';
+    await refreshCameraDevices();
+    setCameraStatus(cameraErrorText(err), true);
+    return false;
+  }
+}
+
+function cameraBaseVideo() {
+  return { width: { ideal: 640 }, height: { ideal: 360 }, facingMode: 'user' };
+}
+
+async function openCameraStream() {
+  if (state.cameraId) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        video: { ...cameraBaseVideo(), deviceId: { exact: state.cameraId } }, audio: false,
+      });
+    } catch (err) {
+      if (['OverconstrainedError', 'NotFoundError', 'NotReadableError'].includes(err && err.name)) {
+        state.cameraId = '';
+        saveCameraId();
+        await refreshCameraDevices();
+      } else {
+        throw err;
+      }
+    }
+  }
+  return navigator.mediaDevices.getUserMedia({ video: cameraBaseVideo(), audio: false });
+}
+
+function rememberActiveCamera() {
+  const track = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
+  const id = track && track.getSettings ? track.getSettings().deviceId : '';
+  if (id && id !== state.cameraId) {
+    state.cameraId = id;
+    saveCameraId();
+  }
+  void refreshCameraDevices();
+}
+
+async function applyCameraSelection(deviceId) {
+  const target = deviceId || '';
+  const prevId = state.cameraId;
+  state.cameraId = target;
+  saveCameraId();
+  syncCameraSelects();
+  if (!state.camera) {
+    setCameraStatus(target ? '已选择摄像头；开始捕捉后生效' : '使用默认摄像头；开始捕捉后生效');
+    return;
+  }
+  const prev = stream;
+  setCameraStatus('正在切换摄像头…');
+  if (prev) {
+    try { prev.getTracks().forEach((t) => t.stop()); } catch {}
+    stream = null;
+  }
+  try {
+    const next = await openCameraStream();
+    stream = next;
+    video.srcObject = next;
+    await video.play();
+    state.camera = true;
+    state.cameraPermission = 'granted';
+    rememberActiveCamera();
+  restartTrackPump();
+  setCameraStatus('摄像头已切换');
+  } catch (err) {
+    // 切新摄像头失败时尝试恢复旧设备，避免黑屏
+    state.cameraId = prevId;
+    saveCameraId();
+    syncCameraSelects();
+    try {
+      const back = await openCameraStream();
+      stream = back;
+      video.srcObject = back;
+      await video.play();
+      state.camera = true;
+      restartTrackPump();
+      setCameraStatus('切换失败，已恢复原摄像头：' + cameraErrorText(err), true);
+    } catch {
+      state.camera = false;
+      stream = null;
+      stopTrackPump();
+      setCameraStatus(cameraErrorText(err), true);
+      setStatus('摄像头切换失败：请重新请求摄像头权限', 'error');
+    }
+  }
+}
+
+function initCameraUI() {
+  for (const id of ['cameraSelect', 'onboardCameraSelect']) {
+    const sel = $(id);
+    if (sel) sel.addEventListener('change', () => { void applyCameraSelection(sel.value); });
+  }
+  for (const id of ['cameraRefresh', 'onboardCameraRefresh']) {
+    const btn = $(id);
+    if (btn) btn.addEventListener('click', () => { void requestCameraPermission(); });
+  }
+  const chip = $('cameraChip');
+  if (chip) chip.addEventListener('click', () => {
+    const panel = $('panel');
+    if (panel && panel.classList.contains('hidden')) panel.classList.remove('hidden');
+    const block = $('cameraBlock');
+    if (block && block.scrollIntoView) block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!state.camera && state.cameraDevices.length === 0) void requestCameraPermission();
+  });
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+    navigator.mediaDevices.addEventListener('devicechange', () => { void refreshCameraDevices(); });
+  }
+  void refreshCameraDevices();
+}
+
+/* ============================================================
+ *  无边框桌面外壳（pywebview / WebView2）
+ * ============================================================ */
+let desktopApi = null;
+let shellMaximized = false;
+
+function setShellMaximized(value) {
+  shellMaximized = !!value;
+  const btn = $('winMax');
+  if (!btn) return;
+  btn.title = shellMaximized ? '还原' : '最大化';
+  btn.setAttribute('aria-label', btn.title);
+  btn.classList.toggle('is-max', shellMaximized);
+  btn.innerHTML = shellMaximized
+    ? '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="8" y="8" width="10" height="10" rx="1.4"/><path d="M6 15V7.5A1.5 1.5 0 0 1 7.5 6H15"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.6"/></svg>';
+}
+
+function initDesktopShell() {
+  const api = window.pywebview && window.pywebview.api;
+  if (!api || desktopApi) return;
+  desktopApi = api;
+  document.body.classList.add('desktop-shell');
+  const controls = $('windowControls');
+  if (controls) controls.hidden = false;
+  const min = $('winMin');
+  if (min) min.addEventListener('click', () => { api.minimize && api.minimize(); });
+  const max = $('winMax');
+  if (max) max.addEventListener('click', () => {
+    if (api.toggle_maximize) api.toggle_maximize();
+    setTimeout(async () => {
+      try { if (api.is_maximized) setShellMaximized(await api.is_maximized()); } catch {}
+    }, 220);
+  });
+  const close = $('winClose');
+  if (close) close.addEventListener('click', () => { api.close_window && api.close_window(); });
+  if (api.is_maximized) api.is_maximized().then(setShellMaximized).catch(() => {});
+  const titlebar = $('titlebar');
+  if (titlebar) titlebar.addEventListener('dblclick', (event) => {
+    if (!desktopApi) return;
+    if (event.target.closest('button, select, input, a, .status, .camera-chip')) return;
+    if (desktopApi.toggle_maximize) desktopApi.toggle_maximize();
+    setTimeout(async () => {
+      try { if (desktopApi.is_maximized) setShellMaximized(await desktopApi.is_maximized()); } catch {}
+    }, 220);
+  });
+  updateCameraChip();
+}
+
+window.__mocapDesktopState = setShellMaximized;
+window.addEventListener('pywebviewready', initDesktopShell);
+
+// pywebview 的 API 注入时机可能早于模块脚本注册监听，补一个短轮询
+function pollDesktopShell(attempts = 0) {
+  initDesktopShell();
+  if (desktopApi || attempts > 120) return;
+  setTimeout(() => pollDesktopShell(attempts + 1), 120);
+}
+
+async function startCamera(targetMode = 'hand') {
+  if (targetMode === 'pointer' || targetMode === IDLE_MODE) {
+    stopCapture(false);
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('当前环境不支持摄像头（需要 https 或 localhost）');
+  }
+  if (state.camera) { await activateMode(targetMode); return; }
+  setStatus('连接摄像头…', 'busy');
+  setOnboardStatus('正在请求摄像头权限…');
+  setCameraStatus('正在连接摄像头…');
+  // 冷启动优化：等待摄像头权限的同时开始加载所选功能的模型 / wasm
+  const featureWarm = targetMode === IDLE_MODE ? null : loadFeature(targetMode);
+  try {
+    stream = await openCameraStream();
+  } catch (err) {
+    state.cameraPermission = (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) ? 'denied' : 'error';
+    setCameraStatus(cameraErrorText(err), true);
+    throw err;
+  }
+  video.srcObject = stream;
+  await video.play();
+  state.camera = true;
+  state.cameraPermission = 'granted';
+  setupWorkCanvas();
+  hideOnboard();
+  rememberActiveCamera();
+  setCameraStatus('摄像头已连接');
+  if (featureWarm) await featureWarm.catch(() => {});
+  await activateMode(targetMode);
+}
+
+// 释放旧 Worker（模型、GPU 资源、缓存），实现“一次只加载一个功能”
+function terminateVisionWorker() {
+  featureLoadSeq++;
+  featureLoadPromise = null;
+  featureLoadTarget = '';
+  vision.unload();
+}
+
+async function loadFeature(mode) {
+  if (vision.ready && vision.feature === mode) return;
+  if (featureLoadPromise && featureLoadTarget === mode) {
+    await featureLoadPromise;
+    return;
+  }
+  const seq = ++featureLoadSeq;
+  vision.unload();
+  featureGeneration++;
+  if (mode === IDLE_MODE) return;
+  // 释放不再使用的回退跟踪器
+  const wantsHands = mode === 'hand' || mode === 'fusion';
+  const wantsFace = mode === 'face' || mode === 'fusion';
+  if (!wantsHands) tracker = null;
+  if (!wantsFace) faceTracker = null;
+  const need = { hands: wantsHands, face: wantsFace };
+  const run = (async () => {
+    try {
+      setupWorkCanvas();
+      await vision.load(mode);
+      if (seq !== featureLoadSeq) return;
+      resultInterval = 16;
+      lastAdaptAt = 0;
+      adaptCandidate = 0;
+      adaptCount = 0;
+      lastDetect = 0;
+      pushVisionConfig();
+    } catch (err) {
+      if (seq !== featureLoadSeq) return;
+      console.warn('[vision] Worker 推理不可用，回退主线程', err);
+      if (need.hands) await ensureHandTracker();
+      if (need.face) await ensureFaceTracker();
+    }
+  })();
+  featureLoadTarget = mode;
+  featureLoadPromise = run;
+  try {
+    await run;
+  } finally {
+    if (featureLoadPromise === run) {
+      featureLoadPromise = null;
+      featureLoadTarget = '';
+    }
+  }
+}
+
+function stopTrackPump() {
+  trackPumpGen++;
+  trackPumpActive = false;
+  const p = trackPump;
+  trackPump = null;
+  try { if (p && p.reader) p.reader.cancel(); } catch {}
+  try { if (p && p.reader && p.reader.releaseLock) p.reader.releaseLock(); } catch {}
+}
+
+function startTrackPump() {
+  if (!state.tracking || !state.camera || !stream || typeof MediaStreamTrackProcessor === 'undefined') return false;
+  const track = stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+  if (!track) return false;
+  if (trackPumpActive && trackPump && trackPump.track === track) return true;
+  stopTrackPump();
+  let reader;
+  try {
+    const processor = new MediaStreamTrackProcessor({ track });
+    reader = processor.readable.getReader();
+  } catch (err) {
+    console.warn('[track] MediaStreamTrackProcessor 不可用，回退 rAF 抓帧', err);
+    return false;
+  }
+  const gen = ++trackPumpGen;
+  trackPump = { reader, track, gen };
+  trackPumpActive = true;
+  (async () => {
+    let last = 0;
+    try {
+      while (gen === trackPumpGen) {
+        const { value: frame, done } = await reader.read();
+        if (done || gen !== trackPumpGen) {
+          try { if (frame) frame.close(); } catch {}
+          break;
+        }
+        try {
+          const now = performance.now();
+          if (state.tracking && state.camera && vision.ready && state.mode !== IDLE_MODE && !vision.busy && now - last >= resultInterval) {
+            last = now;
+            if (!workCtx) setupWorkCanvas();
+            try {
+              workCtx.drawImage(frame, 0, 0, workW, workH);
+              let bitmap;
+              if (workOff) bitmap = workOff.transferToImageBitmap();
+              else bitmap = await createImageBitmap(workCanvas);
+              if (!vision.ready || vision.busy || state.mode === IDLE_MODE) {
+                try { bitmap.close(); } catch {}
+              } else {
+                const flags = visionFlags();
+                if (!vision.detect({ bitmap, ts: now, doHands: flags.doHands, doFace: flags.doFace })) {
+                  try { bitmap.close(); } catch {}
+                }
+              }
+            } catch (err) {
+              console.warn('[track] frame failed', err);
+            }
+          }
+        } finally {
+          try { frame.close(); } catch {}
+        }
+      }
+    } catch (err) {
+      if (gen === trackPumpGen) console.warn('[track] pump stopped', err);
+    } finally {
+      if (gen === trackPumpGen) {
+        trackPumpActive = false;
+        trackPump = null;
+      }
+    }
+  })();
+  return true;
+}
+
+function restartTrackPump() {
+  stopTrackPump();
+  return startTrackPump();
+}
+
+async function activateMode(mode) {
+  if (mode === 'pointer' || mode === IDLE_MODE) { stopCapture(false); return; }
+  if (!FEATURE_SERVICES[mode]) { stopCapture(false); return; }
+  if (!state.camera) { await startCamera(mode); return; }
+  activeHands = [];
+  activeFaces = [];
+  prevGestures.clear();
+  fingerHist.clear();
+  palmHist.clear();
+  hidePointerInteraction();
+  resetSystemMouse();
+  state.mode = mode;
+  state.tracking = true;
+  captureStartedAt = performance.now();
+  resultSeen = false;
+  visionStallWarned = false;
+  syncModeUI();
+  syncVideoClass();
+  hideOnboard();
+  setStatus(`正在加载${MODE_LABEL[mode]}模型…`, 'busy');
+  await loadFeature(mode);
+  if (state.mode !== mode) return;
+  // 预热路径可能先于 camera / mode 就绪完成，这里再下发一次最新开关
+  pushVisionConfig();
+  // 首选摄像头轨道泵：页面隐藏 / 最小化 / 被遮挡时仍持续检测与鼠标控制
+  startTrackPump();
+  setStatus(`${labelOfMode(mode)} · ${delegateLabel(mode)}`, 'ok');
+  setOnboardStatus('模型就绪');
+  flash(0.06);
+  if (state.page === LIVE2D_PAGE) {
+    const hasFace = mode === 'face' || mode === 'fusion';
+    if (hasFace) ensureLive2D();
+    else ensureLive2DFaceMode();
+  }
+}
+
+function fallbackToIdle() {
+  stopCapture(false);
+  setStatus('摄像头不可用，已停止捕捉', 'error');
+  setCameraStatus('摄像头没有启动成功。请检查权限 / 是否被占用，然后点“请求 / 刷新”重试', true);
+  setOnboardStatus('摄像头没有启动成功。检查权限后重试，或使用 Live2D / 粒子库等功能页。', true);
+  onboard.classList.remove('hidden');
+}
+
+function stopCamera() {
+  stopTrackPump();
+  if (stream) {
+    try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+    stream = null;
+  }
+  try { video.srcObject = null; } catch {}
+  state.camera = false;
+  state.tracking = false;
+  updateCameraChip();
+}
+
+function stopCapture(hide = true) {
+  terminateVisionWorker();
+  stopCamera();
+  state.mode = IDLE_MODE;
+  state.tracking = false;
+  captureStartedAt = 0;
+  resultSeen = false;
+  visionStallWarned = false;
+  activeHands = [];
+  activeFaces = [];
+  prevGestures.clear();
+  fingerHist.clear();
+  palmHist.clear();
+  hidePointerInteraction();
+  resetSystemMouse();
+  syncModeUI();
+  syncVideoClass();
+  if (hide) hideOnboard();
+  setStatus('未开启捕捉 · 在右侧选择一种捕捉模式');
+  if (state.page === LIVE2D_PAGE) ensureLive2D();
+}
+
+function setMode(mode) {
+  if (!FEATURE_SERVICES[mode] || mode === IDLE_MODE) { stopCapture(false); return; }
+  // Live2D 需要面部；手势模式下自动补上面部，保持手指翻页可用
+  if (state.page === LIVE2D_PAGE && mode === 'hand') {
+    showBriefToast('Live2D', '切换为手势+面部', '已切换');
+    activateMode('fusion').catch(() => fallbackToIdle());
+    return;
+  }
+  activateMode(mode).catch(() => fallbackToIdle());
+}
+
+function syncVideoClass() {
+  // 不再显示摄像头画面，只保留关键点叠加；video 仅用于本地推理输入
+  video.classList.remove('visible');
+}
+
+function ensureLive2DFaceMode() {
+  if (!state.camera || !state.tracking) return;
+  if (state.mode === 'face' || state.mode === 'fusion' || state.mode === IDLE_MODE) return;
+  const target = state.mode === 'hand' ? 'fusion' : 'face';
+  showBriefToast('Live2D', target === 'fusion' ? '切换到手势+面部' : '切换到面部捕捉', '自动');
+  activateMode(target).catch(() => {});
+}
+
+function hideOnboard() {
+  onboard.classList.add('hidden');
+}
+
+function videoLayout() {
+  const vw = video.videoWidth || 16;
+  const vh = video.videoHeight || 9;
+  const W = cssSize.w;
+  const H = cssSize.h;
+  const scale = Math.max(W / vw, H / vh);
+  const dw = vw * scale;
+  const dh = vh * scale;
+  return { ox: (W - dw) / 2, oy: (H - dh) / 2, dw, dh, W, H };
+}
+
+function screenPoint(nx, ny, hand) {
+  const L = videoLayout();
+  let x = (L.ox + nx * L.dw) / L.W;
+  const y = (L.oy + ny * L.dh) / L.H;
+  if (state.mirror) x = 1 - x;
+  return { x, y };
+}
+
+
+/* ============================================================
+ *  Live2D 模型舞台
+ * ============================================================ */
+function setLive2DStatus(text, cls = '') {
+  const el = $('live2dStatus');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove('ok', 'error');
+  if (cls) el.classList.add(cls);
+}
+
+function ensureLive2D() {
+  if (live2dView) { live2dView.resize(); return Promise.resolve(); }
+  if (live2dInitPromise) return live2dInitPromise;
+  live2dInitPromise = (async () => {
+    try {
+      setLive2DStatus('正在加载 Live2D 引擎…');
+      const mod = await import('./live2d.js');
+      live2dView = new mod.Live2DView($('live2dCanvas'), $('live2dWrap'));
+      live2dView.onStatus = (t) => setLive2DStatus(t);
+      live2dView.resize();
+      live2dView.setActive(PAGES[state.page].id === 'live2d');
+    } catch (err) {
+      console.error('[live2d] init failed', err);
+      setLive2DStatus(`Live2D 引擎加载失败：${(err && err.message) || err}`, 'error');
+    } finally {
+      live2dInitPromise = null;
+    }
+  })();
+  return live2dInitPromise;
+}
+
+function renderLive2DMotons(list) {
+  const el = $('live2dMotion');
+  if (!el) return;
+  el.innerHTML = '';
+  (list || []).forEach((name) => {
+    const o = document.createElement('option');
+    o.value = name;
+    o.textContent = name;
+    el.appendChild(o);
+  });
+  el.disabled = !(list && list.length);
+}
+
+function renderLive2DExprs(list) {
+  const el = $('live2dExprs');
+  if (!el) return;
+  el.innerHTML = '';
+  (list || []).slice(0, 20).forEach((name, i) => {
+    const b = document.createElement('button');
+    b.className = 'btn';
+    b.textContent = name;
+    b.addEventListener('click', () => {
+      if (live2dView) live2dView.setExpression(name, i);
+    });
+    el.appendChild(b);
+  });
+}
+
+async function loadLive2DDemo(kind) {
+  await ensureLive2D();
+  if (!live2dView) return;
+  setLive2DStatus(`正在加载示例 ${kind === 'moc2' ? 'moc2' : 'moc3'} 模型…`);
+  try {
+    const mod = await import('./live2d.js');
+    const url = kind === 'moc2'
+      ? './test/assets/live2d/shizuku/shizuku.model.json'
+      : './test/assets/live2d/haru/haru_greeter_t03.model3.json';
+    const info = await mod.buildModelFromUrl(url);
+    const r = await live2dView.loadModel(info);
+    live2dLoaded = true;
+    live2dView.resize();
+    renderLive2DExprs(r.expressions);
+    renderLive2DMotons(r.motions);
+    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3 / Cubism 3-4' : 'moc2 / Cubism 2'}）· 表情 ${r.expressions.length} · 动作组 ${r.motions.length}${mappingSummary(r)}`, 'ok');
+  } catch (err) {
+    console.error('[live2d] demo load failed', err);
+    setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
+  }
+}
+
+async function loadLive2DModelUrl(url) {
+  await ensureLive2D();
+  if (!live2dView) return;
+  setLive2DStatus('正在加载模型 URL…');
+  try {
+    const mod = await import('./live2d.js');
+    const info = await mod.buildModelFromUrl(url);
+    const r = await live2dView.loadModel(info);
+    live2dLoaded = true;
+    live2dView.resize();
+    renderLive2DExprs(r.expressions);
+    renderLive2DMotons(r.motions);
+    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3' : 'moc2'}）· 表情 ${r.expressions.length} 个 · 动作组 ${r.motions.length} 个${mappingSummary(r)}`, 'ok');
+  } catch (err) {
+    console.error('[live2d] url load failed', err);
+    setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
+  }
+}
+
+async function loadLive2DFiles(files) {
+  await ensureLive2D();
+  if (!live2dView) return;
+  setLive2DStatus('正在解析模型文件夹…');
+  try {
+    const mod = await import('./live2d.js');
+    const info = await mod.buildModelFromFiles(files);
+    const r = await live2dView.loadModel(info);
+    live2dLoaded = true;
+    live2dView.resize();
+    renderLive2DExprs(r.expressions);
+    renderLive2DMotons(r.motions);
+    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3' : 'moc2'}）· 表情 ${r.expressions.length} 个 · 动作组 ${r.motions.length} 个${mappingSummary(r)}`, 'ok');
+  } catch (err) {
+    console.error('[live2d] load failed', err);
+    setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
+  }
+}
+
+async function collectDropFiles(dt) {
+  const out = [];
+  const entries = Array.from(dt.items || []).map((it) => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
+  const walk = async (entry, prefix) => {
+    if (entry.isFile) {
+      const file = await new Promise((res, rej) => entry.file(res, rej));
+      file.relPath = prefix ? `${prefix}/${file.name}` : file.name;
+      out.push(file);
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      while (true) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        for (const child of batch) await walk(child, nextPrefix);
+      }
+    }
+  };
+  for (const entry of entries) await walk(entry, '');
+  if (!entries.length && dt.files) {
+    for (const f of dt.files) { f.relPath = f.name; out.push(f); }
+  }
+  return out;
+}
+
+/* ============================================================
+ *  页面切换
+ * ============================================================ */
+
+function showBriefToast(indexText, title, source) {
+  const t = $('sceneToast');
+  if (!t) return;
+  $('toastIndex').textContent = indexText;
+  $('toastName').textContent = title;
+  $('toastSource').textContent = source;
+  t.classList.remove('show');
+  void t.offsetWidth;
+  t.classList.add('show');
+  clearTimeout(toastHideTimer);
+  toastHideTimer = setTimeout(() => t.classList.remove('show'), 1400);
+}
+
+function showToast(page, i, source, dir) {
+  const t = $('sceneToast');
+  $('toastIndex').textContent = `${pad2(i + 1)} / ${pad2(PAGES.length)}`;
+  $('toastName').textContent = page.name;
+  $('toastSource').textContent = `${dir < 0 ? '上一页' : dir > 0 ? '下一页' : '切换'} · ${source}`;
+  t.classList.remove('show');
+  void t.offsetWidth;
+  t.classList.add('show');
+  clearTimeout(toastHideTimer);
+  toastHideTimer = setTimeout(() => t.classList.remove('show'), 1400);
+}
+
+/* ============================================================
+ *  粒子库：独立页面 + 懒加载 + 离开即销毁
+ *  - 只有进入“粒子库”页面才 import('./particles.js')
+ *  - 离开页面 / 打开 OBS 透明模式时立即 destroy()，释放 WebGL、rAF、监听器和 DOM
+ * ============================================================ */
+async function ensureParticleLibrary() {
+  if (state.obs || PAGES[pageIndex]?.id !== 'particles') return null;
+  if (particleLib) return particleLib;
+  if (particleLoadPromise) return particleLoadPromise;
+  const token = ++particleToken;
+  particleLoadPromise = (async () => {
+    try {
+      setStatus('粒子库：正在按需加载模块…', 'busy');
+      const mod = await import('./particles.js');
+      if (token !== particleToken || state.obs || PAGES[pageIndex]?.id !== 'particles') return null;
+      const root = $('particleRoot');
+      if (!root) return null;
+      particleLib = mod.mountParticleLibrary(root, {
+        onStatus: (text, cls = '') => { if (text) setStatus(text, cls === 'error' ? 'error' : 'ok'); },
+      });
+      setStatus('粒子库：已加载（离开页面自动释放）', 'ok');
+      return particleLib;
+    } catch (err) {
+      console.error('[particles] load failed', err);
+      setStatus(`粒子库加载失败：${(err && err.message) || err}`, 'error');
+      return null;
+    } finally {
+      if (token === particleToken) particleLoadPromise = null;
+    }
+  })();
+  return particleLoadPromise;
+}
+
+function destroyParticleLibrary() {
+  particleToken++;
+  particleLoadPromise = null;
+  if (particleLib) {
+    try { particleLib.destroy(); } catch (err) { console.warn('[particles] destroy failed', err); }
+    particleLib = null;
+  }
+  const root = $('particleRoot');
+  if (root && root.childElementCount) root.innerHTML = '';
+}
+
+function applyPage(index, { source = '手动', dir = 0, silent = false } = {}) {
+  const n = PAGES.length;
+  const i = ((index % n) + n) % n;
+  pageIndex = i;
+  state.page = i;
+  const page = PAGES[i];
+  document.querySelectorAll('.page').forEach((el, k) => el.classList.toggle('active', k === i));
+  document.querySelectorAll('.page-dot').forEach((el, k) => el.classList.toggle('active', k === i));
+  document.body.dataset.page = page.id;
+  $('pageLabel').textContent = `${pad2(i + 1)} / ${pad2(n)}  ${page.name} · ${page.sub}`;
+  syncVideoClass();
+
+  if (!silent) {
+    showToast(page, i, source, dir);
+    window.dispatchEvent(new CustomEvent('mocap:switch', {
+      detail: { index: i, page, source, dir },
+    }));
+    if (bridge.enabled && dir && /^(手掌|食指|头部)/.test(source)) {
+      const sent = bridgeSend(dir < 0 ? 'prev' : 'next');
+      if (!sent) setStatus('已切换本应用页面；本地桥未连接，跨程序方向键未发送（运行 npm run bridge）', 'error');
+    }
+  }
+
+  if (i === PARTICLES_PAGE) ensureParticleLibrary();
+  else destroyParticleLibrary();
+  if (i === LIVE2D_PAGE) {
+    ensureLive2D();
+    ensureLive2DFaceMode();
+  }
+  if (live2dView) live2dView.setActive(i === LIVE2D_PAGE);
+  pushVisionConfig();
+}
+
+/* ============================================================
+ *  滑动 / 转头翻页
+ * ============================================================ */
+// 手势历史按照“手槽位”而不是 handedness 记，避免左右手判定偶发翻转导致历史被清空
+function gestureHistKey(hand) {
+  return String(hand.key || '').replace(/^(Left|Right)/, '') || '0';
+}
+
+function handLongCount(hand) {
+  // 拇指不计入控制手势的指数量；兼容旧数据 / 合成手数据
+  return hand.longCount != null ? hand.longCount : (hand.fingerCount || 0);
+}
+
+// 左右手反向：作用于检测结果，因此叠加层、Live2D 表情驱动和手势预设保持一致
+function flipHandSet(hands) {
+  return (hands || []).map((h) => {
+    const handedness = h.handedness === 'Left' ? 'Right' : 'Left';
+    const key = String(h.key || '').replace(/^(Left|Right)/, handedness);
+    return { ...h, handedness, key };
+  });
+}
+
+function normalizeHands(hands) {
+  return state.flipHands ? flipHandSet(hands) : hands;
+}
+
+function gestureHandSide(hand) {
+  return hand && hand.handedness === 'Left' ? 'left' : 'right';
+}
+
+// 手势 -> 动作解析（接口层）。返回 { type: page|tab|app, dir, side }
+function resolveGestureAction(kind, dir, hand) {
+  const presetId = state.gesturePreset;
+  if (!GESTURE_PRESETS[presetId] || presetId === 'off') return null;
+  // 空气鼠标 / 指向模式只负责光标与点击，不做滑动翻页或头部翻页
+  if (presetId === 'mouse' || presetId === 'pointer') return null;
+  if (kind === 'head') {
+    // 头部默认只驱动模型；只有显式打开“头部翻页”开关才切页
+    return state.headSwipe ? { type: 'page', dir } : null;
+  }
+  const side = gestureHandSide(hand);
+  if (presetId === 'hands') {
+    // 左右手预设：动作方向由手侧决定，滑动方向只用于确认发生了挥动
+    const d = side === 'left' ? -1 : 1;
+    if (kind === 'one' || kind === 'palm') return { type: 'page', dir: d, side };
+    if (kind === 'two') return { type: 'tab', dir: d, side };
+    if (kind === 'three') return { type: 'app', dir: d, side };
+    return null;
+  }
+  // 标准 / 仅翻页：方向由挥动方向决定
+  if (kind === 'one' || kind === 'palm') return { type: 'page', dir, side };
+  if (presetId === 'pageOnly') return null;
+  if (kind === 'two') return { type: 'tab', dir, side };
+  if (kind === 'three') return { type: 'app', dir, side };
+  return null;
+}
+
+function gestureSource(kind, action) {
+  const dir = action.dir;
+  if (action.type === 'page') {
+    if (kind === 'palm') return dir < 0 ? '手掌左滑' : '手掌右滑';
+    if (kind === 'head') return dir < 0 ? '头部左转' : '头部右转';
+    return dir < 0 ? '食指左摆' : '食指右摆';
+  }
+  const sideLabel = action.side === 'left' ? '左手' : '右手';
+  if (action.type === 'tab') {
+    return state.gesturePreset === 'hands' ? `${sideLabel}双指` : (dir < 0 ? '双指左摆' : '双指右摆');
+  }
+  if (action.type === 'app') {
+    return state.gesturePreset === 'hands' ? `${sideLabel}三指` : (dir < 0 ? '三指左摆' : '三指右摆');
+  }
+  return '手势';
+}
+
+function performGestureAction(kind, dir, hand) {
+  const action = resolveGestureAction(kind, dir, hand);
+  if (!action) return false;
+  const source = gestureSource(kind, action);
+  if (action.type === 'page') applyPage(pageIndex + action.dir, { source, dir: action.dir });
+  else if (action.type === 'tab') switchBrowserTab(action.dir, source);
+  else if (action.type === 'app') switchApp(action.dir, source);
+  return true;
+}
+
+function detectHandSwipe(now) {
+  const seen = new Set();
+  const windowMs = gestureWindowMs();
+  for (const hand of activeHands) {
+    const key = gestureHistKey(hand);
+    // 张开手掌必须是“拇指 + 四指”都伸展，避免三指手势的小指抖动被当成手掌翻页
+    if (handLongCount(hand) < 4 || !(hand.fingerStates && hand.fingerStates.thumb)) {
+      palmHist.delete(key);
+      continue;
+    }
+    const p = screenPoint(hand.palm.x, hand.palm.y, hand);
+    let arr = palmHist.get(key);
+    if (!arr) { arr = []; palmHist.set(key, arr); }
+    arr.push({ x: p.x, y: p.y, t: now });
+    while (arr.length > 1 && now - arr[0].t > windowMs) arr.shift();
+    seen.add(key);
+    if (arr.length < 2) continue;
+    const first = arr[0];
+    const last = arr[arr.length - 1];
+    if (last.t - first.t < 45) continue;
+    const dx = last.x - first.x;
+    const dy = last.y - first.y;
+    if (Math.abs(dx) > 0.09 && Math.abs(dx) > Math.abs(dy) * 1.35 && now - lastSwitchAt > 520) {
+      const dir = dx < 0 ? -1 : 1;
+      const action = resolveGestureAction('palm', dir, hand);
+      if (!action) { arr.length = 0; continue; }
+      lastSwitchAt = now;
+      performGestureAction('palm', dir, hand);
+      arr.length = 0;
+      palmHist.clear();
+      break;
+    }
+  }
+  for (const key of Array.from(palmHist.keys())) if (!seen.has(key)) palmHist.delete(key);
+}
+
+function detectHeadTurn(now, yaw) {
+  const dir = yaw < 0 ? -1 : 1;
+  if (!resolveGestureAction('head', dir, null)) return;
+  if (!headArmed) {
+    if (Math.abs(yaw) < 0.05) headArmed = true;
+    headTurnSince = 0;
+    return;
+  }
+  if (Math.abs(yaw) > 0.11) {
+    if (!headTurnSince) headTurnSince = now;
+    if (now - headTurnSince > 130 && now - lastSwitchAt > 650) {
+      lastSwitchAt = now;
+      performGestureAction('head', dir, null);
+      headArmed = false;
+      headTurnSince = 0;
+    }
+  } else {
+    headTurnSince = 0;
+  }
+}
+
+function computeHeadYaw(face) {
+  const lm = face && face.landmarks;
+  if (!lm || !lm[1] || !lm[234] || !lm[454]) return 0;
+  const n = screenPoint(lm[1].x, lm[1].y);
+  const a = screenPoint(lm[234].x, lm[234].y);
+  const b = screenPoint(lm[454].x, lm[454].y);
+  const midX = (a.x + b.x) / 2;
+  const w = Math.max(0.04, Math.abs(b.x - a.x));
+  return clamp((n.x - midX) / w, -1, 1);
+}
+
+
+// 手指左右摆：根据当前“预设手势”把 1 / 2 / 3 指 / 手掌动作映射到页面、标签页、程序。
+// 标准预设：方向决定上一 / 下一；左右手预设：左手=上一、右手=下一；仅翻页预设：忽略 2 / 3 指。
+function detectFingerSwipes(now) {
+  const seen = new Set();
+  const windowMs = gestureWindowMs();
+  for (const hand of activeHands) {
+    const key = gestureHistKey(hand);
+    const st = hand.fingerStates || {};
+    const lm = hand.landmarks;
+    const tip = lm && lm[8];
+    if (!tip) continue;
+    const longCount = handLongCount(hand);
+    let geomIndex = false;
+    if (lm[0] && lm[6]) {
+      const dTip = Math.hypot(tip.x - lm[0].x, tip.y - lm[0].y);
+      const dPip = Math.hypot(lm[6].x - lm[0].x, lm[6].y - lm[0].y);
+      geomIndex = dPip > 1e-6 && dTip > dPip * 1.08;
+    }
+    const idx = !!(st.index || geomIndex);
+    let kind = '';
+    if (idx && st.middle && st.ring && !st.pinky && longCount === 3) kind = 'three';
+    else if (idx && st.middle && !st.ring && !st.pinky && longCount === 2) kind = 'two';
+    else if (idx && !st.middle && !st.ring && !st.pinky && longCount <= 1) kind = 'one';
+    // 手掌动作只由 detectHandSwipe 处理，避免三指 / 小指抖动时同时触发翻页和切换程序
+    if (!kind) { fingerHist.delete(key); continue; }
+    const sp = screenPoint(tip.x, tip.y, hand);
+    let arr = fingerHist.get(key);
+    if (!arr) { arr = []; fingerHist.set(key, arr); }
+    arr.push({ x: sp.x, y: sp.y, t: now });
+    while (arr.length > 1 && now - arr[0].t > windowMs) arr.shift();
+    seen.add(key);
+    if (arr.length < 2) continue;
+    const first = arr[0];
+    const last = arr[arr.length - 1];
+    if (last.t - first.t < 40) continue;
+    const dx = last.x - first.x;
+    const dy = last.y - first.y;
+    const swipeDir = dx < 0 ? -1 : 1;
+    const action = resolveGestureAction(kind, swipeDir, hand);
+    if (!action) continue;
+    const threshold = kind === 'three' ? 0.06 : kind === 'two' ? 0.055 : 0.05;
+    const cooldown = action.type === 'app' ? 700 : action.type === 'tab' ? 650 : 450;
+    const lastTrigger = action.type === 'app' ? lastAppSwitch : action.type === 'tab' ? lastTabSwitch : lastSwitchAt;
+    if (Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.35 && now - lastTrigger > cooldown) {
+      if (action.type === 'app') lastAppSwitch = now;
+      else if (action.type === 'tab') lastTabSwitch = now;
+      else lastSwitchAt = now;
+      performGestureAction(kind, swipeDir, hand);
+      arr.length = 0;
+      fingerHist.clear();
+      palmHist.clear();
+      break;
+    }
+  }
+  for (const key of Array.from(fingerHist.keys())) if (!seen.has(key)) fingerHist.delete(key);
+}
+
+const POINTER_TARGET_SELECTOR = 'button, a, label.toggle, label, input, [role="button"], .side-nav-item, .page-dot, .page-arrow, .oss-card';
+// 这些按钮依赖浏览器“真实用户手势”（选择文件 / 全屏），手势点击只能给出提示
+const POINTER_USER_GESTURE_IDS = new Set(['live2dPick', 'fullBtn']);
+
+function pointerHandPointing(hand) {
+  return !!(hand && ((hand.fingerStates && hand.fingerStates.index) || hand.gesture === 'Pointing_Up'));
+}
+
+function pointerHandScreen(hand) {
+  const tip = hand && hand.landmarks && hand.landmarks[8];
+  if (!tip) return null;
+  const sp = screenPoint(tip.x, tip.y, hand);
+  if (sp.x < 0 || sp.x > 1 || sp.y < 0 || sp.y > 1) return null;
+  return sp;
+}
+
+function clearPointerHover(slot) {
+  const old = slot.hover;
+  if (old && !pointerSlots.some((s) => s !== slot && s.hover === old)) old.classList.remove('pointer-hover');
+  slot.hover = null;
+  slot.target = null;
+}
+
+function resetPointerSlot(slot) {
+  clearPointerHover(slot);
+  slot.dwellStart = 0;
+  slot.dwellArmed = true;
+  slot.pinchArmed = true;
+  slot.shown = false;
+  slot.lastSp = null;
+  slot.lastPointAt = 0;
+  slot.handKey = '';
+  if (slot.el) {
+    slot.el.classList.remove('visible', 'hover', 'pressed');
+    slot.el.style.setProperty('--dwell', '0%');
+  }
+}
+
+function hidePointerInteraction() {
+  for (const slot of pointerSlots) resetPointerSlot(slot);
+}
+
+function clickPointerTarget(target, now, slot) {
+  if (!target || typeof target.click !== 'function') return;
+  if (POINTER_USER_GESTURE_IDS.has(target.id)) {
+    setStatus('文件选择 / 全屏需要鼠标或触控点击（浏览器用户手势限制）', 'error');
+    return;
+  }
+  try { target.click(); } catch {}
+  slot.lastClickAt = now;
+  // 一次点击后不要立刻再被“停留 0.8 秒”自动点第二次；移开目标再回来 / 重新捏合才会再点
+  slot.dwellStart = 0;
+  slot.dwellArmed = false;
+  if (slot.el) {
+    slot.el.classList.add('pressed');
+    setTimeout(() => slot.el.classList.remove('pressed'), 180);
+  }
+}
+
+// 指向交互（独立预设）：食指尖作为应用内光标，指向按钮后停留约 0.8 秒或捏合点击。
+// 支持两只手同时指向（两个独立光标）；N 只手按进入顺序分配，手离开 / 松开后自动回收。
+// 该预设下不执行滑动翻页 / 头部翻页，避免和点击冲突。
+function updatePointerInteraction(now) {
+  if (!pointerSlots.length) return;
+  const byKey = new Map();
+  for (const h of activeHands) byKey.set(String(h.key), h);
+
+  // 手离开画面：回收对应光标
+  for (const slot of pointerSlots) {
+    if (slot.handKey && !byKey.has(slot.handKey)) resetPointerSlot(slot);
+  }
+  // 新的指向手填入空闲光标位
+  const used = new Set(pointerSlots.map((s) => s.handKey).filter(Boolean));
+  for (const h of activeHands) {
+    if (!pointerHandPointing(h)) continue;
+    const key = String(h.key);
+    if (used.has(key)) continue;
+    const free = pointerSlots.find((s) => !s.handKey);
+    if (!free) break;
+    free.handKey = key;
+    free.lastPointAt = now;
+    used.add(key);
+  }
+
+  for (const slot of pointerSlots) {
+    const hand = slot.handKey ? byKey.get(slot.handKey) : null;
+    if (!hand) { resetPointerSlot(slot); continue; }
+    const pointingNow = pointerHandPointing(hand);
+    const pinch = typeof hand.pinch === 'number' ? hand.pinch : 1;
+    const spNow = pointerHandScreen(hand);
+    if (pointingNow && spNow) {
+      slot.lastSp = spNow;
+      slot.lastPointAt = now;
+    }
+    // 真实捏合时食指会弯下：保留光标在最后指向位置，让捏合能落在同一个目标上
+    if (!pointingNow && !(pinch < 0.55) && now - slot.lastPointAt > 220) {
+      resetPointerSlot(slot);
+      continue;
+    }
+    const sp = pointingNow ? spNow : (slot.lastSp || spNow);
+    if (!sp) { resetPointerSlot(slot); continue; }
+    const px = clamp(sp.x * cssSize.w, 0, cssSize.w);
+    const py = clamp(sp.y * cssSize.h, 0, cssSize.h);
+    slot.el.style.transform = `translate(${Math.round(px - 15)}px, ${Math.round(py - 15)}px)`;
+    if (!slot.shown) {
+      slot.el.classList.add('visible');
+      slot.shown = true;
+    }
+    const under = document.elementFromPoint(px, py);
+    const target = under && under.closest ? under.closest(POINTER_TARGET_SELECTOR) : null;
+    if (target !== slot.target) {
+      clearPointerHover(slot);
+      slot.target = target;
+      slot.hover = target;
+      slot.dwellStart = target ? now : 0;
+      slot.dwellArmed = true;
+      if (target) target.classList.add('pointer-hover');
+      slot.el.classList.toggle('hover', !!target);
+    }
+    if (pinch > 0.55) slot.pinchArmed = true;
+    if (slot.pinchArmed && pinch < 0.32 && target && now - slot.lastClickAt > 280) {
+      slot.pinchArmed = false;
+      clickPointerTarget(target, now, slot);
+    }
+    if (target && pointingNow && slot.dwellArmed && now - slot.dwellStart > 800 && now - slot.lastClickAt > 350) {
+      slot.dwellArmed = false;
+      clickPointerTarget(target, now, slot);
+    }
+    if (target && pointingNow && slot.dwellArmed) {
+      const pct = clamp(((now - slot.dwellStart) / 800) * 100, 0, 100);
+      slot.el.style.setProperty('--dwell', `${pct.toFixed(0)}%`);
+    } else {
+      slot.el.style.setProperty('--dwell', '0%');
+    }
+  }
+}
+
+function mouseBridgeWarn() {
+  if (systemMouse.warned) return;
+  systemMouse.warned = true;
+  setStatus('系统鼠标需要本地桥连接：确认 npm start / npm run global 已拉起本地桥', 'error');
+}
+
+function resetSystemMouse() {
+  if (systemMouse.buttonHeld) {
+    // 切换预设 / 停止捕捉时一定要松开左键，避免桌面残留“按住”状态
+    bridgeSendMouse({ action: 'up', button: 'left' });
+  }
+  systemMouse.buttonHeld = false;
+  systemMouse.dragAnchor = null;
+  systemMouse.dragging = false;
+  systemMouse.rawHeld = false;
+  systemMouse.rawSince = 0;
+  systemMouse.pressAt = 0;
+  systemMouse.moved = 0;
+  systemMouse.lastTapAt = 0;
+  systemMouse.tapValid = false;
+  systemMouse.hasPos = false;
+  systemMouse.lastMoveAt = 0;
+  systemMouse.handKey = '';
+  systemMouse.warned = false;
+  systemMouse.tips.clear();
+}
+
+window.addEventListener('beforeunload', () => {
+  if (systemMouse.buttonHeld) {
+    try { bridge.ws?.send(JSON.stringify({ type: 'mouse', action: 'up', button: 'left' })); } catch {}
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    // 轨道泵在后台仍持续检测并驱动鼠标：不要松开左键，也不要把状态说成“检测已暂停”
+    if (state.tracking && trackPumpActive) {
+      setStatus('后台检测中：手保持在摄像头画面内，空气鼠标可继续控制前台程序', 'ok');
+      return;
+    }
+    if (systemMouse.buttonHeld) resetSystemMouse();
+    hidePointerInteraction();
+    // 没有轨道泵时（环境不支持 / 尚未就绪），后台 rAF 会暂停
+    if (state.tracking) setStatus('MOS 窗口已隐藏：当前环境无法后台检测，请恢复窗口；桌面外壳通常可后台运行', 'error');
+  } else if (state.tracking) {
+    setStatus(`${labelOfMode(state.mode)} · ${delegateLabel(state.mode)}`);
+  }
+});
+
+// 系统鼠标预设（独立交互）：食指指尖映射到主屏幕驱动系统鼠标。
+// 支持左右手任意一只手接管；两只手都指向时当前控制手保持稳定，另一只手明显移动或捏合时接管。
+// 单击 / 双击：按下后松开 = 单击；系统双击窗口内再次按下 = 双击。按下前把光标吸附到上一次
+// 点击位置（<= 约 64px 漂移），解决隔空点击时手抖让 Windows 不认双击的问题；20ms 稳定窗口
+// 过滤捏合抖动，按下后约 13px 死区避免单击变拖动或一次捏合产生多次点击。
+function handScreenTip(hand) {
+  const tip = hand && hand.landmarks && hand.landmarks[8];
+  if (!tip) return null;
+  const sp = screenPoint(tip.x, tip.y, hand);
+  if (sp.x < 0 || sp.x > 1 || sp.y < 0 || sp.y > 1) return null;
+  return sp;
+}
+
+function handIsFist(hand) {
+  return !!(hand && hand.fingerStates
+    && !hand.fingerStates.index && !hand.fingerStates.middle
+    && !hand.fingerStates.ring && !hand.fingerStates.pinky
+    && handLongCount(hand) === 0);
+}
+
+function handIsPointing(hand) {
+  return !!(hand && ((hand.fingerStates && hand.fingerStates.index) || hand.gesture === 'Pointing_Up'));
+}
+
+function handPinch(hand) {
+  return hand && typeof hand.pinch === 'number' ? hand.pinch : 1;
+}
+
+function mouseGestureRaw(hand) {
+  if (!hand) return false;
+  const fist = handIsFist(hand);
+  if (state.mouseClickGesture === 'fist') return fist;
+  const pinch = handPinch(hand);
+  // 捏合与握拳的 pinch 值会重叠（真实握拳约 0.2）：捏合模式排除完整握拳
+  return !fist && (systemMouse.buttonHeld ? pinch < 0.46 : pinch < 0.26);
+}
+
+function updateSystemMouse(now) {
+  const hands = activeHands || [];
+  const candidates = [];
+  for (const hand of hands) {
+    const key = String(hand.key);
+    const sp = handScreenTip(hand);
+    const prev = systemMouse.tips.get(key);
+    let motion = 0;
+    if (sp && prev) motion = Math.hypot((sp.x - prev.x) * cssSize.w, (sp.y - prev.y) * cssSize.h);
+    if (sp) systemMouse.tips.set(key, { x: sp.x, y: sp.y, at: now });
+    candidates.push({ hand, key, sp, motion, pointing: handIsPointing(hand), rawHeld: mouseGestureRaw(hand) });
+  }
+  for (const key of Array.from(systemMouse.tips.keys())) {
+    if (!candidates.some((c) => c.key === key)) systemMouse.tips.delete(key);
+  }
+
+  // 选控制手：按住时锁定当前手；有人捏合则捏合手接管；否则在指向手中选（当前手稳定优先，另一只手明显移动才接管）
+  let chosen = null;
+  if (systemMouse.buttonHeld) chosen = candidates.find((c) => c.key === systemMouse.handKey) || null;
+  if (!chosen) {
+    const pressed = candidates.filter((c) => c.rawHeld && c.sp).sort((a, b) => b.motion - a.motion);
+    if (pressed.length) chosen = pressed[0];
+  }
+  if (!chosen) {
+    const pointing = candidates.filter((c) => c.pointing && c.sp);
+    if (pointing.length) {
+      const current = pointing.find((c) => c.key === systemMouse.handKey);
+      const best = pointing.slice().sort((a, b) => b.motion - a.motion)[0];
+      chosen = current && current.motion >= best.motion - 4 ? current : best;
+    }
+  }
+  if (!chosen) chosen = candidates.find((c) => c.key === systemMouse.handKey) || (candidates.length === 1 ? candidates[0] : null);
+  if (chosen) systemMouse.handKey = chosen.key;
+  else systemMouse.handKey = '';
+
+  const handNow = chosen ? chosen.hand : null;
+  let tipSp = chosen ? chosen.sp : null;
+  const pointing = !!(chosen && chosen.pointing && tipSp);
+  const rawHeld = !!(chosen && chosen.sp && chosen.rawHeld);
+
+  if (rawHeld !== systemMouse.rawHeld) {
+    // 只过滤 20ms 内的快速回弹（捏合在阈值附近抖动）；正常按下 / 松开立即生效，不增加点击延迟
+    if (now - systemMouse.rawSince >= 20) {
+      systemMouse.rawHeld = rawHeld;
+      systemMouse.rawSince = now;
+    }
+  }
+  const held = systemMouse.rawHeld;
+
+  if (held && !systemMouse.buttonHeld) {
+    // 按下：以食指尖为准；距上次点击很近且漂移不大时吸附到上次点击位置，保证系统双击判定
+    let tx = tipSp ? tipSp.x : systemMouse.x;
+    let ty = tipSp ? tipSp.y : systemMouse.y;
+    // 记录真实指尖位置：双击吸附时光标回到上次点击点，但拖动锚点仍以真实指尖为基准，
+    // 这样吸附本身不会在按住期间被当成一次拖动。
+    const fingerTip = tipSp;
+    if (systemMouse.tapValid && now - systemMouse.lastTapAt <= 560 && tipSp) {
+      const dx = Math.abs(tipSp.x - systemMouse.lastTapX);
+      const dy = Math.abs(tipSp.y - systemMouse.lastTapY);
+      if (dx <= 0.025 && dy <= 0.025) {
+        tx = systemMouse.lastTapX;
+        ty = systemMouse.lastTapY;
+        tipSp = { x: tx, y: ty };
+      }
+    }
+    const prevX = systemMouse.x;
+    const prevY = systemMouse.y;
+    systemMouse.x = tx;
+    systemMouse.y = ty;
+    systemMouse.hasPos = true;
+    if (Math.abs(tx - prevX) > 0.0005 || Math.abs(ty - prevY) > 0.0005) {
+      systemMouse.lastMoveAt = now;
+      if (!bridgeSendMouse({ action: 'move', x: Math.round(tx * 10000) / 10000, y: Math.round(ty * 10000) / 10000 })) mouseBridgeWarn();
+    }
+    systemMouse.pressAt = now;
+    systemMouse.pressX = tx;
+    systemMouse.pressY = ty;
+    systemMouse.moved = 0;
+    systemMouse.dragging = false;
+    if (systemMouse.hasPos && bridgeSendMouse({ action: 'down', button: 'left' })) {
+      systemMouse.buttonHeld = true;
+      systemMouse.dragAnchor = {
+        baseX: tx, baseY: ty,
+        tipX: fingerTip ? fingerTip.x : tx,
+        tipY: fingerTip ? fingerTip.y : ty,
+      };
+    } else if (systemMouse.hasPos) {
+      mouseBridgeWarn();
+    }
+  } else if (systemMouse.buttonHeld) {
+    // 按住：小抖动不移动；超过约 13px 才进入拖动，之后按手掌位移相对移动
+    if (tipSp && systemMouse.dragAnchor) {
+      const dx = tipSp.x - systemMouse.dragAnchor.tipX;
+      const dy = tipSp.y - systemMouse.dragAnchor.tipY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > systemMouse.moved) systemMouse.moved = dist;
+      const beyond = systemMouse.dragging || Math.abs(dx) >= 0.005 || Math.abs(dy) >= 0.005;
+      if (beyond) {
+        systemMouse.dragging = true;
+        const nx = clamp(systemMouse.dragAnchor.baseX + dx, 0, 1);
+        const ny = clamp(systemMouse.dragAnchor.baseY + dy, 0, 1);
+        if (now - systemMouse.lastMoveAt >= 28) {
+          systemMouse.x = nx;
+          systemMouse.y = ny;
+          systemMouse.hasPos = true;
+          systemMouse.lastMoveAt = now;
+          if (!bridgeSendMouse({ action: 'move', x: Math.round(nx * 10000) / 10000, y: Math.round(ny * 10000) / 10000 })) mouseBridgeWarn();
+        }
+      }
+    }
+  } else if (pointing && tipSp) {
+    if (!systemMouse.hasPos) {
+      systemMouse.x = tipSp.x;
+      systemMouse.y = tipSp.y;
+      systemMouse.hasPos = true;
+    } else {
+      systemMouse.x += (tipSp.x - systemMouse.x) * 0.65;
+      systemMouse.y += (tipSp.y - systemMouse.y) * 0.65;
+    }
+    if (now - systemMouse.lastMoveAt >= 28) {
+      systemMouse.lastMoveAt = now;
+      if (!bridgeSendMouse({ action: 'move', x: Math.round(systemMouse.x * 10000) / 10000, y: Math.round(systemMouse.y * 10000) / 10000 })) mouseBridgeWarn();
+    }
+  }
+
+  if (!held && systemMouse.buttonHeld) {
+    if (!bridgeSendMouse({ action: 'up', button: 'left' })) mouseBridgeWarn();
+    systemMouse.buttonHeld = false;
+    const duration = now - systemMouse.pressAt;
+    const tap = duration <= 300 && systemMouse.moved <= 0.007;
+    if (tap) {
+      systemMouse.lastTapAt = systemMouse.pressAt;
+      systemMouse.lastTapX = systemMouse.pressX;
+      systemMouse.lastTapY = systemMouse.pressY;
+      systemMouse.tapValid = true;
+    } else {
+      systemMouse.tapValid = false;
+    }
+    systemMouse.dragAnchor = null;
+    systemMouse.dragging = false;
+  }
+  if (systemMouse.tapValid && now - systemMouse.lastTapAt > 900) systemMouse.tapValid = false;
+}
+
+function processControls(now) {
+  if (state.gesturePreset === 'off') return;
+  if (state.gesturePreset === 'pointer') {
+    updatePointerInteraction(now);
+    return;
+  }
+  if (state.gesturePreset === 'mouse') {
+    updateSystemMouse(now);
+    return;
+  }
+  detectHandSwipe(now);
+  detectFingerSwipes(now);
+  if ((state.mode === 'face' || state.mode === 'fusion') && activeFaces.length) {
+    detectHeadTurn(now, computeHeadYaw(activeFaces[0]));
+  }
+}
+
+function updateSwitches(now) {
+  detectHandSwipe(now);
+  if ((state.mode === 'face' || state.mode === 'fusion') && activeFaces.length) {
+    detectHeadTurn(now, computeHeadYaw(activeFaces[0]));
+  }
+}
+
+/* ============================================================
+ *  叠加层：手 / 脸关键点
+ * ============================================================ */
+function resizeOverlay() {
+  overlay.width = Math.round(cssSize.w * cssSize.dpr);
+  overlay.height = Math.round(cssSize.h * cssSize.dpr);
+}
+
+const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+
+function drawHandsOverlay() {
+  for (const hand of activeHands) {
+    const pts = hand.landmarks.map((p) => {
+      const s = screenPoint(p.x, p.y, hand);
+      return { x: s.x * cssSize.w, y: s.y * cssSize.h };
+    });
+    octx.save();
+    octx.lineWidth = 1.3;
+    octx.strokeStyle = 'rgba(196, 78, 128, 0.55)';
+    octx.beginPath();
+    for (const [a, b] of HAND_CONNECTIONS) {
+      octx.moveTo(pts[a].x, pts[a].y);
+      octx.lineTo(pts[b].x, pts[b].y);
+    }
+    octx.stroke();
+    for (let i = 0; i < pts.length; i++) {
+      const isTip = [4, 8, 12, 16, 20].includes(i);
+      octx.beginPath();
+      octx.arc(pts[i].x, pts[i].y, isTip ? 3.4 : 2, 0, Math.PI * 2);
+      octx.fillStyle = isTip ? '#c73977' : 'rgba(140, 50, 82, 0.85)';
+      octx.fill();
+    }
+    const wrist = pts[0];
+    const label = GESTURE_LABEL[hand.gesture] || hand.gesture || '未识别';
+    octx.font = '11px "JetBrains Mono", ui-monospace, monospace';
+    octx.fillStyle = 'rgba(120, 44, 72, 0.85)';
+    const shownCount = hand.longCount != null ? hand.longCount : hand.fingerCount;
+    const fingers = shownCount != null ? ` · 伸出 ${shownCount} 指` : '';
+    octx.fillText(`${hand.handedness === 'Left' ? '左手' : '右手'} · ${label}${fingers} · 捏合 ${hand.pinch.toFixed(2)}`, wrist.x - 20, wrist.y + 28);
+    octx.restore();
+  }
+  if (activeHands.length >= 2) {
+    const a = screenPoint(activeHands[0].palm.x, activeHands[0].palm.y, activeHands[0]);
+    const b = screenPoint(activeHands[1].palm.x, activeHands[1].palm.y, activeHands[1]);
+    octx.save();
+    octx.beginPath();
+    octx.moveTo(a.x * cssSize.w, a.y * cssSize.h);
+    octx.lineTo(b.x * cssSize.w, b.y * cssSize.h);
+    octx.strokeStyle = 'rgba(200, 90, 130, 0.3)';
+    octx.setLineDash([2, 6]);
+    octx.lineWidth = 1;
+    octx.stroke();
+    octx.restore();
+  }
+}
+
+function drawFaceOverlay() {
+  for (let fi = 0; fi < activeFaces.length; fi++) {
+    const lm = activeFaces[fi].landmarks;
+    if (!lm) continue;
+    const map = (p) => {
+      const s = screenPoint(p.x, p.y);
+      return { x: s.x * cssSize.w, y: s.y * cssSize.h };
+    };
+    octx.save();
+    octx.fillStyle = 'rgba(196, 74, 124, 0.32)';
+    for (let i = 0; i < lm.length; i += 8) {
+      const p = map(lm[i]);
+      octx.beginPath();
+      octx.arc(p.x, p.y, 0.9, 0, Math.PI * 2);
+      octx.fill();
+    }
+    octx.beginPath();
+    FACE_OVAL.forEach((idx, k) => {
+      const p = map(lm[idx]);
+      if (k === 0) octx.moveTo(p.x, p.y);
+      else octx.lineTo(p.x, p.y);
+    });
+    octx.closePath();
+    octx.strokeStyle = 'rgba(200, 78, 128, 0.5)';
+    octx.lineWidth = 1.2;
+    octx.stroke();
+    octx.fillStyle = '#c73977';
+    for (const idx of [468, 473]) {
+      const p = map(lm[idx]);
+      octx.beginPath();
+      octx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
+      octx.fill();
+    }
+    const nose = map(lm[1]);
+    octx.font = '11px "JetBrains Mono", ui-monospace, monospace';
+    octx.fillStyle = 'rgba(130, 48, 78, 0.8)';
+    octx.fillText(`脸 ${fi + 1}`, nose.x - 10, nose.y - 28);
+    octx.restore();
+  }
+}
+
+function drawOverlay() {
+  const pageId = PAGES[state.page].id;
+  // 这些页面的叠加层被 CSS 隐藏，不需要每帧清空和重画
+  if (pageId === 'live2d' || pageId === 'particles') return;
+  octx.setTransform(cssSize.dpr, 0, 0, cssSize.dpr, 0, 0);
+  octx.clearRect(0, 0, cssSize.w, cssSize.h);
+  if (!state.skeleton) return;
+  if (state.mode === 'face' || state.mode === 'fusion') drawFaceOverlay();
+  if (state.mode === 'hand' || state.mode === 'fusion') drawHandsOverlay();
+}
+
+/* ============================================================
+ *  HUD / 实时面板
+ * ============================================================ */
+function updateHud(now) {
+  if (now - lastHud < 180) return;
+  lastHud = now;
+  setText('fps', Math.round(renderFps));
+  const isFace = state.mode === 'face';
+  const isFusion = state.mode === 'fusion';
+  const showFace = isFace || isFusion;
+  const showHands = !isFace;
+  const face0 = activeFaces[0] || null;
+
+  setDisplay('faceHud', showFace ? '' : 'none');
+  setDisplay('faceSep', showFace ? '' : 'none');
+  setText('faceCount', activeFaces.length);
+  setDisplay('handHud', showHands ? '' : 'none');
+  setText('handUnit', '只手');
+  setText('handCount', activeHands.length);
+
+  if (isFusion) {
+    const primary = activeHands[0];
+    setText('gestureLabel', '手势');
+    setText('gestureName', primary ? (GESTURE_LABEL[primary.gesture] || '未识别') : '—');
+    setText('metricLabel', '张嘴');
+    setText('pinchValue', face0 ? (face0.blends?.jawOpen || 0).toFixed(2) : '0.00');
+    return;
+  }
+  if (isFace) {
+    setText('gestureLabel', '张嘴');
+    setText('gestureName', face0 ? (face0.blends?.jawOpen || 0).toFixed(2) : '—');
+    setText('metricLabel', '微笑');
+    setText('pinchValue', face0
+      ? Math.max(face0.blends?.mouthSmileLeft || 0, face0.blends?.mouthSmileRight || 0).toFixed(2)
+      : '0.00');
+    return;
+  }
+  setText('gestureLabel', '手势');
+  setText('metricLabel', '捏合');
+  const primary = activeHands[0];
+  setText('gestureName', primary ? (GESTURE_LABEL[primary.gesture] || '未识别') : '—');
+  setText('pinchValue', primary ? primary.pinch.toFixed(2) : '0.00');
+}
+
+function setHtml(id, html) {
+  if (lastHtml[id] === html) return;
+  lastHtml[id] = html;
+  const el = $(id);
+  if (el) el.innerHTML = html;
+}
+
+function faceMetrics(f) {
+  const b = f.blends || {};
+  return {
+    jaw: b.jawOpen || 0,
+    smile: Math.max(b.mouthSmileLeft || 0, b.mouthSmileRight || 0),
+    blink: Math.max(b.eyeBlinkLeft || 0, b.eyeBlinkRight || 0),
+  };
+}
+
+function updatePanels(now) {
+  if (now - lastPanels < 160) return;
+  lastPanels = now;
+  const pageId = PAGES[state.page].id;
+  const face0 = activeFaces[0] || null;
+  const fm0 = face0 ? faceMetrics(face0) : { jaw: 0, smile: 0, blink: 0 };
+  const hand0 = activeHands[0] || null;
+
+  if (pageId === 'console') {
+    setText('mMode', MODE_LABEL[state.mode]);
+    setText('mBackend', state.camera ? delegateLabel(state.mode) : '未开启摄像头');
+    setText('mGesture', hand0 ? (GESTURE_LABEL[hand0.gesture] || '未识别') : '—');
+    setText('mPinch', `捏合 ${hand0 ? hand0.pinch.toFixed(2) : '0.00'}`);
+    setText('mFaces', `${activeFaces.length} 张脸`);
+    setText('mJaw', `张嘴 ${fm0.jaw.toFixed(2)}`);
+    setText('mHands', `${activeHands.length} 只`);
+  }
+
+  // 运行状态：面板可能在任意页面显示，始终更新但走缓存
+  setText('perfFps', `${Math.round(renderFps)} FPS`);
+  setText('perfBackend', state.mode === IDLE_MODE ? '—' : (state.camera ? delegateLabel(state.mode) : '—'));
+  setText('perfInput', `${workW} × ${workH}`);
+  setText('perfResult', state.camera
+    ? `脸 ${activeFaces.length} · 手 ${activeHands.length}`
+    : '未开启摄像头');
+  setText('delegateHint', vision.ready ? 'Worker 推理' : '本地推理');
+  setText('perfHint', vision.ready ? 'Worker 模式' : '主线程模式');
+}
+
+/* ============================================================
+ *  本地桥：全局按键 + VMC/OSC 表情输出
+ * ============================================================ */
+function bridgeConnect() {
+  if (bridge.ws && (bridge.ws.readyState === 0 || bridge.ws.readyState === 1)) return;
+  if (typeof WebSocket === 'undefined') return;
+  try {
+    const ws = new WebSocket('ws://127.0.0.1:8765');
+    bridge.ws = ws;
+    ws.onopen = () => {
+      if (bridge.ws !== ws) return;
+      bridge.connected = true;
+      bridge.retries = 0;
+    ws.send(JSON.stringify({ type: 'hello', client: 'mos' }));
+      if (state.gesturePreset === 'mouse') bridgeSendMouse({ action: 'warm' });
+      updateOutputUI();
+    };
+    ws.onclose = () => {
+      if (bridge.ws !== ws) return;
+      bridge.connected = false;
+      // 桥断开时服务端会兜底松开左键，这里同步本地状态，避免重连后一直以为还按着
+      systemMouse.buttonHeld = false;
+      systemMouse.dragAnchor = null;
+      bridge.retries++;
+      updateOutputUI();
+      if (bridge.enabled) {
+        clearTimeout(bridge.timer);
+        bridge.timer = setTimeout(bridgeConnect, 2000);
+      }
+    };
+    ws.onerror = () => {};
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(String(event.data));
+        if (msg && msg.type === 'ack') {
+    bridgeAcks.push({ action: msg.action, dryRun: !!msg.dryRun, ok: msg.ok !== false, at: Math.round(performance.now()) });
+          if (bridgeAcks.length > 20) bridgeAcks.shift();
+        }
+      } catch {}
+    };
+  } catch (err) {
+    console.warn('[bridge] connect failed', err);
+  }
+}
+
+function setBridgeEnabled(on) {
+  bridge.enabled = on;
+  clearTimeout(bridge.timer);
+  if (on) {
+    bridgeConnect();
+  } else if (bridge.ws) {
+    try { bridge.ws.close(); } catch {}
+  }
+  updateOutputUI();
+}
+
+function bridgeSend(action) {
+  const record = { action, dryRun: params.get('bridgeDry') === '1', at: Math.round(performance.now()), enabled: bridge.enabled, connected: bridge.connected, sent: false };
+  lastBridgeActions.push(record);
+  if (lastBridgeActions.length > 20) lastBridgeActions.shift();
+  if (!action || !bridge.connected || !bridge.ws || bridge.ws.readyState !== 1) return false;
+  try {
+    bridge.ws.send(JSON.stringify({ type: 'action', action, dryRun: record.dryRun }));
+  } catch {
+    return false;
+  }
+  record.sent = true;
+  keyGuardUntil = performance.now() + 280;
+  return true;
+}
+
+function bridgeSendMouse(payload) {
+  if (!bridge.connected || !bridge.ws || bridge.ws.readyState !== 1) return false;
+  const dryRun = params.get('bridgeDry') === '1';
+  try {
+    bridge.ws.send(JSON.stringify({ type: 'mouse', dryRun, ...payload }));
+  } catch {
+    return false;
+  }
+  mouseLog.push({ ...payload, dryRun, at: Math.round(performance.now()) });
+  if (mouseLog.length > 20) mouseLog.shift();
+  return true;
+}
+
+function bridgeSendOsc(messages) {
+  if (!bridge.connected || !bridge.ws || bridge.ws.readyState !== 1 || !messages.length) return false;
+  bridge.ws.send(JSON.stringify({ type: 'osc-batch', messages }));
+  return true;
+}
+
+function switchApp(dir, source) {
+  const ok = bridgeSend(dir < 0 ? 'appPrev' : 'appNext');
+  showBriefToast('切换程序', ok ? (dir < 0 ? '上一个程序' : '下一个程序') : '本地桥未连接', source);
+  if (!ok) setStatus('切换程序失败：本地桥未连接（npm start 会自动启动桥，或运行 npm run bridge）', 'error');
+}
+
+function switchBrowserTab(dir, source) {
+  const ok = bridgeSend(dir < 0 ? 'ctrlTabPrev' : 'ctrlTab');
+  showBriefToast('切换标签页', ok ? (dir < 0 ? '上一个标签页' : '下一个标签页') : '本地桥未连接', source);
+  if (!ok) setStatus('切换标签页失败：本地桥未连接（npm start 会自动启动桥，或运行 npm run bridge）', 'error');
+}
+
+function updateOutputUI() {
+  const st = $('bridgeStatus');
+  if (st) st.textContent = !bridge.enabled
+    ? '本地桥未启用（跨程序按键关闭）'
+    : bridge.connected
+      ? '本地桥已连接（8765，可跨程序发按键）'
+      : bridge.retries > 2
+        ? '本地桥未启动（npm start 会自动启动，或运行 npm run bridge）'
+        : '正在连接本地桥…';
+  const b = $('bridgeToggle');
+  if (b) b.checked = bridge.enabled;
+  const v = $('vmcToggle');
+  if (v) v.checked = vmcEnabled;
+}
+
+function sendVmc(now) {
+  if (!vmcEnabled || !bridge.connected || now - lastVmcAt < 66) return;
+  const face = activeFaces[0];
+  const msgs = [];
+  if (face && face.blends) {
+    for (const [name, value] of Object.entries(face.blends)) {
+      if (value > 0.004) msgs.push({ address: '/VMC/Ext/Blend/Val', args: [name, Math.round(value * 1000) / 1000] });
+    }
+    msgs.push({ address: '/VMC/Ext/Blend/Apply', args: [] });
+  }
+  if (!msgs.length) return;
+  lastVmcAt = now;
+  bridgeSendOsc(msgs);
+}
+
+/* ============================================================
+ *  OBS 透明输出
+ * ============================================================ */
+function applyObs() {
+  document.body.classList.toggle('obs-mode', !!state.obs);
+  if (state.obs) {
+    onboard.classList.add('hidden');
+    destroyParticleLibrary();
+  } else if (PAGES[state.page]?.id === 'particles') {
+    ensureParticleLibrary();
+  }
+  const o = $('obsToggle');
+  if (o) o.checked = !!state.obs;
+}
+
+/* ============================================================
+ *  麦克风口型（本地）：语音音量驱动嘴型，可与面捕叠加
+ * ============================================================ */
+function setMicStatus(text, isError = false) {
+  const el = $('micStatus');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('error', !!isError);
+}
+
+async function setMicEnabled(on) {
+  const toggle = $('micToggle');
+  if (!on) {
+    micEnabled = false;
+    audioLevel = 0;
+    if (micStream) {
+      micStream.getTracks().forEach((t) => t.stop());
+      micStream = null;
+    }
+    if (micCtx) {
+      try { await micCtx.close(); } catch {}
+      micCtx = null;
+    }
+    micAnalyser = null;
+    micData = null;
+    if (toggle) toggle.checked = false;
+    setMicStatus('麦克风口型未启用');
+    return;
+  }
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('当前环境不支持麦克风');
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = micCtx.createMediaStreamSource(micStream);
+    micAnalyser = micCtx.createAnalyser();
+    micAnalyser.fftSize = 1024;
+    micAnalyser.smoothingTimeConstant = 0.6;
+    src.connect(micAnalyser);
+    micData = new Uint8Array(micAnalyser.fftSize);
+    if (micCtx.state === 'suspended') {
+      try { await micCtx.resume(); } catch {}
+    }
+    micEnabled = true;
+    if (toggle) toggle.checked = true;
+    setMicStatus('麦克风口型已启用（语音驱动嘴型，面捕同时生效）');
+  } catch (err) {
+    micEnabled = false;
+    if (toggle) toggle.checked = false;
+    setMicStatus(`麦克风不可用：${(err && err.message) || err}`, true);
+  }
+}
+
+function updateAudioLevel() {
+  if (!micEnabled || !micAnalyser || !micData) {
+    audioLevel = 0;
+    return;
+  }
+  const pageId = PAGES[state.page].id;
+  if (pageId !== 'live2d') {
+    audioLevel = 0;
+    return;
+  }
+  micAnalyser.getByteTimeDomainData(micData);
+  let sum = 0;
+  for (let i = 0; i < micData.length; i++) {
+    const v = (micData[i] - 128) / 128;
+    sum += v * v;
+  }
+  const rms = Math.sqrt(sum / micData.length);
+  const target = clamp((rms - 0.012) * 6, 0, 1);
+  const rate = target > audioLevel ? 0.55 : 0.16;
+  audioLevel += (target - audioLevel) * rate;
+}
+
+function mappingSummary(r) {
+  const m = r && r.mapping;
+  if (!m) return '';
+  const n = Object.values(m.roles || {}).filter(Boolean).length;
+  return ` · 自动映射 ${n} 个参数${m.available ? `（模型参数 ${m.available}）` : ''}`;
+}
+
+/* ============================================================
+ *  截图
+ * ============================================================ */
+function snapshot() {
+  const c = document.createElement('canvas');
+  c.width = overlay.width;
+  c.height = overlay.height;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(overlay, 0, 0);
+  c.toBlob((blob) => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `mos-${Date.now()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  }, 'image/png');
+  flash(0.15);
+  toast('截图已保存');
+}
+
+/* ============================================================
+ *  视觉检测帧循环
+ * ============================================================ */
+function detectIfNeeded(now) {
+  if (!state.tracking) return;
+  if (video.readyState < 2 || !video.videoWidth) return;
+
+  if (vision.ready) {
+    // track 泵直接读摄像头并送 Worker 推理；只有泵不可用 / 中断时才回退到 rAF 抓帧
+    if (trackPumpActive) return;
+    if (vision.busy || state.mode === IDLE_MODE) return;
+    const interval = resultInterval;
+    if (now - lastDetect < interval) return;
+    lastDetect = now;
+    const flags = visionFlags();
+    void sendVisionFrame(now, state.mode, flags.doHands, flags.doFace);
+    return;
+  }
+
+  // 主线程回退路径（Worker 不可用时）
+  if (now - lastDetect < 32) return;
+  lastDetect = now;
+  if ((state.mode === 'face' || state.mode === 'fusion') && faceTracker) {
+    activeFaces = faceTracker.detect(video) || [];
+  }
+  if ((state.mode === 'hand' || state.mode === 'fusion') && tracker) {
+    const hands = tracker.detect(video);
+    if (hands) {
+      activeHands = normalizeHands(hands);
+      if (!hands.length) prevGestures.clear();
+    }
+  }
+}
+
+/* ============================================================
+ *  主循环
+ * ============================================================ */
+function checkDetectionWatchdog(now) {
+  if (!state.tracking || !state.camera || state.mode === IDLE_MODE || !vision.ready) {
+    visionStallWarned = false;
+    return;
+  }
+  const gap = resultSeen ? now - lastResultAt : now - captureStartedAt;
+  const lowFps = renderFps > 0 && renderFps < 5;
+  const limit = resultSeen ? (lowFps ? 1400 : 2500) : 15000;
+  if (gap > limit) {
+    if (!visionStallWarned) {
+      visionStallWarned = true;
+      if (systemMouse.buttonHeld) resetSystemMouse();
+      hidePointerInteraction();
+      setStatus(lowFps
+        ? '检测被限速：请确认摄像头与本地桥正常；手需要保持在摄像头画面内'
+        : '检测已暂停：请检查摄像头是否被占用 / 恢复窗口；桌面外壳最小化或被遮挡时通常仍可后台检测', 'error');
+    }
+  } else if (visionStallWarned && gap < 1200) {
+    visionStallWarned = false;
+    setStatus(`${labelOfMode(state.mode)} · ${delegateLabel(state.mode)}`);
+  }
+}
+
+function frame(now) {
+  const rawDt = Math.max(0.0001, (now - lastFrame) / 1000);
+  lastFrame = now;
+
+  fpsAcc += rawDt;
+  fpsN++;
+  if (fpsAcc > 0.5) {
+    renderFps = Math.min(240, fpsN / fpsAcc);
+    fpsAcc = 0;
+    fpsN = 0;
+  }
+
+  detectIfNeeded(now);
+  checkDetectionWatchdog(now);
+
+  drawOverlay();
+  updateHud(now);
+  updatePanels(now);
+
+  if (micEnabled && micCtx) {
+    const wantMic = PAGES[state.page].id === 'live2d';
+    if (wantMic && micCtx.state === 'suspended') micCtx.resume().catch(() => {});
+    else if (!wantMic && micCtx.state === 'running') micCtx.suspend().catch(() => {});
+  }
+  updateAudioLevel();
+  if (state.page === LIVE2D_PAGE && live2dView) {
+    live2dView.update(activeFaces[0] || null, video, now, audioLevel);
+  }
+  sendVmc(now);
+
+  if (!firstFrameDone) {
+    firstFrameDone = true;
+    window.__ready = true;
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ============================================================
+ *  交互
+ * ============================================================ */
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  const n = Number(e.key);
+  if (n >= 1 && n <= PAGES.length) {
+    applyPage(n - 1, { source: '数字键' });
+    return;
+  }
+  switch (e.key.toLowerCase()) {
+    case 'arrowleft':
+      e.preventDefault();
+      if (performance.now() < keyGuardUntil) break;
+      applyPage(pageIndex - 1, { source: '方向键', dir: -1 });
+      break;
+    case 'arrowright':
+      e.preventDefault();
+      if (performance.now() < keyGuardUntil) break;
+      applyPage(pageIndex + 1, { source: '方向键', dir: 1 });
+      break;
+    case 'h': document.body.classList.toggle('ui-hidden'); break;
+    case 's': snapshot(); break;
+    case 'f':
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen?.();
+      break;
+    case 'r':
+      applyPage(pageIndex, { source: '刷新页面', silent: true });
+      break;
+  }
+});
+
+function layout() {
+  cssSize.w = window.innerWidth;
+  cssSize.h = window.innerHeight;
+  cssSize.dpr = Math.min(2, window.devicePixelRatio || 1);
+  resizeOverlay();
+  if (live2dView) live2dView.resize();
+}
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(layout, 120);
+});
+
+/* ============================================================
+ *  启动
+ * ============================================================ */
+buildUI();
+layout();
+if (bridge.enabled) bridgeConnect();
+if (state.mode === IDLE_MODE) prefetchVisionAssets();
+state.page = pageIndex;
+// 与 CSS 的 980px 断点一致：窄屏下面板变底部抽屉，默认收起，避免盖住底部 Dock
+if (window.innerWidth < 980) $('panel').classList.add('hidden');
+syncModeUI();
+applyPage(pageIndex, { silent: true });
+
+if (params.get('ui') === '0') document.body.classList.add('ui-hidden');
+if (params.get('bg') === 'green') document.body.classList.add('green-bg');
+{
+  const l2dParam = params.get('live2d');
+  if (l2dParam === 'demo2' || l2dParam === 'demo3') {
+    applyPage(LIVE2D_PAGE, { silent: true });
+    loadLive2DDemo(l2dParam === 'demo2' ? 'moc2' : 'moc3').catch(() => {});
+  }
+  const modelParam = params.get('model');
+  if (modelParam) {
+    applyPage(LIVE2D_PAGE, { silent: true });
+    loadLive2DModelUrl(modelParam).catch(() => {});
+  }
+}
+
+window.__demo = {
+  state,
+  get hands() { return activeHands; },
+  get faces() { return activeFaces; },
+  get page() { return pageIndex; },
+  get worker() { return { ready: vision.ready, features: { ...vision.features }, delegates: { ...vision.delegates }, busy: vision.busy, generation: featureGeneration }; },
+  get service() { return { feature: vision.feature, ready: vision.ready, busy: vision.busy, features: { ...vision.features }, delegates: { ...vision.delegates }, lastEvent: vision.lastEvent, lastError: vision.lastError }; },
+  get detect() { return { resultCount: visionResultCount, lastResultAt, resultSeen, trackActive: trackPumpActive, gap: visionResultGap, visibility: document.visibilityState }; },
+  activateMode,
+  terminateVisionWorker,
+  applyPage,
+  get bridge() { return { enabled: bridge.enabled, connected: bridge.connected, retries: bridge.retries, actions: lastBridgeActions.map((a) => ({ ...a })), acks: bridgeAcks.map((a) => ({ ...a })), mouse: mouseLog.map((a) => ({ ...a })) }; },
+  get workerTrack() { return trackPumpActive; },
+  get live2d() { return { ready: !!live2dView, loaded: live2dLoaded, instance: live2dView }; },
+  get particles() { return { loaded: !!particleLib, loading: !!particleLoadPromise, state: particleLib ? particleLib.state : null, effects: particleLib ? particleLib.effects : [] }; },
+  loadLive2DDemo,
+  loadLive2DFiles,
+  loadLive2DModelUrl,
+  get mic() { return { enabled: micEnabled, level: Math.round(audioLevel * 1000) / 1000 }; },
+  ensureParticles: ensureParticleLibrary,
+  destroyParticles: destroyParticleLibrary,
+  set hands(v) { activeHands = v || []; },
+  set faces(v) { activeFaces = v || []; },
+  testControls(now) { processControls(now || performance.now()); },
+  testHead(now, yaw) { detectHeadTurn(now || performance.now(), yaw || 0); },
+  setGesturePreset,
+  stopCapture,
+  bridgeSend,
+  setBridgeEnabled,
+  snapshot,
+};
+
+requestAnimationFrame((t) => {
+  lastFrame = t;
+  frame(t);
+});
+
+// 无交互启动
+if (params.get('autostart') === '1') {
+  if (state.mode === IDLE_MODE) stopCapture(true);
+  else startCamera(state.mode).catch(() => fallbackToIdle());
+}
+
+// 离开页面 / 关闭窗口时释放粒子库资源（正常切页也会在 applyPage 中销毁）
+window.addEventListener('pagehide', () => destroyParticleLibrary());

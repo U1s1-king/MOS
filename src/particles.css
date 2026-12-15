@@ -1,0 +1,1041 @@
+/* MOS · 粒子实验室（自包含样式，全部作用域限定在 .mos-particles 内） */
+
+.mos-particles,
+.mos-particles * {
+  box-sizing: border-box;
+}
+
+.mos-particles {
+  --mos-p-accent: #ff9dbf;
+  --mos-p-accent-soft: rgba(255, 157, 191, 0.28);
+  --mos-p-c0: rgb(255, 227, 239);
+  --mos-p-c1: rgb(255, 177, 207);
+  --mos-p-c2: rgb(255, 127, 174);
+  --mos-p-ink: #fff5f8;
+  --mos-p-muted: rgba(255, 234, 242, 0.68);
+  --mos-p-faint: rgba(255, 228, 238, 0.48);
+  --mos-p-line: rgba(255, 220, 233, 0.2);
+  --mos-p-glass: linear-gradient(155deg, rgba(49, 21, 36, 0.68), rgba(24, 10, 19, 0.84));
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 260px;
+  border-radius: 26px;
+  overflow: hidden;
+  isolation: isolate;
+  container-type: inline-size;
+  container-name: mos-particles;
+  background: #160a12;
+  color: var(--mos-p-ink);
+  font-family: var(--font, "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  box-shadow:
+    0 28px 64px -36px rgba(64, 16, 38, 0.7),
+    inset 0 0 0 1px rgba(255, 226, 237, 0.1);
+}
+
+.mos-particles [hidden] {
+  display: none !important;
+}
+
+.mos-particles button {
+  font-family: inherit;
+  color: inherit;
+}
+
+.mos-particles button:focus-visible,
+.mos-particles input:focus-visible {
+  outline: 2px solid var(--mos-p-accent);
+  outline-offset: 2px;
+}
+
+/* ---------------------------- 画布与氛围层 ---------------------------- */
+
+.mos-particles-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #120810;
+  touch-action: none;
+  cursor: crosshair;
+  outline: none;
+}
+
+.mos-particles-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(125% 95% at 50% 46%, rgba(8, 3, 6, 0) 48%, rgba(8, 3, 6, 0.42) 100%),
+    linear-gradient(180deg, rgba(10, 4, 8, 0.62) 0%, rgba(10, 4, 8, 0) 28%, rgba(10, 4, 8, 0) 54%, rgba(9, 3, 7, 0.66) 100%);
+}
+
+/* 指针 / 手部光环 */
+.mos-particles-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+  will-change: transform;
+  border: 1px solid rgba(255, 244, 248, 0.68);
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 62%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 0 24px 3px var(--mos-p-accent-soft);
+}
+
+.mos-particles-cursor > span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 12px 3px var(--mos-p-accent);
+}
+
+.mos-particles-cursor.is-on {
+  opacity: 1;
+}
+
+.mos-particles-cursor.is-hand {
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  border-color: var(--mos-p-accent);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 0 32px 5px var(--mos-p-accent-soft);
+}
+
+.mos-particles-cursor.is-hand::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 244, 248, 0.4);
+  animation: mos-particles-spin 10s linear infinite;
+}
+
+/* ---------------------------- 顶部：标题与实时数据 ---------------------------- */
+
+.mos-particles-top {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px 0;
+  pointer-events: none;
+}
+
+.mos-particles-heading {
+  min-width: 0;
+  max-width: min(58%, 540px);
+}
+
+.mos-particles-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono, "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  color: rgba(255, 234, 242, 0.86);
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+}
+
+.mos-particles-eyebrow i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mos-p-accent);
+  box-shadow: 0 0 12px 3px var(--mos-p-accent-soft);
+}
+
+.mos-particles-eyebrow em {
+  font-style: normal;
+  letter-spacing: 0.14em;
+  color: rgba(255, 232, 241, 0.52);
+}
+
+.mos-particles-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 7px;
+}
+
+.mos-particles-title {
+  margin: 0;
+  font-family: var(--serif, "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", serif);
+  font-size: clamp(28px, 3.4cqw + 14px, 40px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.1;
+  color: #fff7fa;
+  text-shadow:
+    0 2px 26px rgba(0, 0, 0, 0.6),
+    0 0 34px var(--mos-p-accent-soft);
+}
+
+.mos-particles-badge {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 226, 237, 0.24);
+  background: rgba(26, 11, 20, 0.5);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-family: var(--mono, "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.2em;
+  color: rgba(255, 236, 244, 0.8);
+  white-space: nowrap;
+}
+
+.mos-particles-desc {
+  margin: 8px 0 0;
+  max-width: 46ch;
+  font-size: 13px;
+  line-height: 1.65;
+  color: rgba(255, 236, 243, 0.76);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+}
+
+.mos-particles-hud {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.mos-particles-stat {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 64px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--mos-p-line);
+  background: var(--mos-p-glass);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow:
+    0 14px 30px -20px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.mos-particles-stat span {
+  font-family: var(--mono, "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  color: var(--mos-p-faint);
+  white-space: nowrap;
+}
+
+.mos-particles-stat b {
+  font-family: var(--mono, "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #fff8fb;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mos-particles-pause {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 224, 236, 0.28);
+  background: linear-gradient(150deg, rgba(255, 157, 191, 0.24), rgba(40, 17, 30, 0.78));
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow:
+    0 14px 30px -20px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  color: #fff6f9;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+
+.mos-particles-pause:hover {
+  border-color: rgba(255, 206, 224, 0.55);
+  background: linear-gradient(150deg, rgba(255, 157, 191, 0.34), rgba(48, 20, 35, 0.82));
+}
+
+.mos-particles-pause:active {
+  transform: translateY(1px);
+}
+
+.mos-particles-icon-play {
+  display: none;
+}
+
+.mos-particles.is-paused .mos-particles-icon-pause {
+  display: none;
+}
+
+.mos-particles.is-paused .mos-particles-icon-play {
+  display: block;
+}
+
+/* ---------------------------- 底部：提示 + 控制坞 ---------------------------- */
+
+.mos-particles-bottom {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 0 20px 18px;
+  pointer-events: none;
+}
+
+.mos-particles-hint {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 236, 0.18);
+  background: rgba(27, 11, 21, 0.56);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: rgba(255, 240, 246, 0.88);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  box-shadow: 0 12px 26px -18px rgba(0, 0, 0, 0.85);
+}
+
+.mos-particles-hint svg {
+  flex: none;
+  color: var(--mos-p-accent);
+}
+
+.mos-particles-hint span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mos-particles-dock {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 222, 235, 0.24);
+  background: linear-gradient(160deg, rgba(54, 23, 40, 0.68), rgba(22, 9, 17, 0.86));
+  backdrop-filter: blur(24px) saturate(1.35);
+  -webkit-backdrop-filter: blur(24px) saturate(1.35);
+  box-shadow:
+    0 26px 54px -26px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 0 0 1px rgba(255, 160, 196, 0.05);
+}
+
+.mos-particles-effects {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mos-particles-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: transparent;
+  color: rgba(255, 236, 243, 0.72);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.mos-particles-chip:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+}
+
+.mos-particles-chip:active {
+  transform: scale(0.985);
+}
+
+.mos-particles-chip.is-active {
+  border-color: rgba(255, 194, 216, 0.48);
+  background: linear-gradient(150deg, rgba(255, 157, 191, 0.26), rgba(255, 157, 191, 0.07));
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 10px 22px -16px rgba(255, 122, 166, 0.9);
+}
+
+.mos-particles-chip-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 230, 240, 0.82);
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.mos-particles-chip.is-active .mos-particles-chip-icon {
+  border-color: rgba(255, 204, 222, 0.42);
+  background: var(--mos-p-accent-soft);
+  color: #fff;
+  box-shadow: 0 0 18px -4px var(--mos-p-accent);
+}
+
+.mos-particles-chip-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.mos-particles-chip-text b {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mos-particles-chip-text small {
+  font-family: var(--mono, "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: rgba(255, 226, 238, 0.48);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mos-particles-chip.is-active .mos-particles-chip-text small {
+  color: rgba(255, 232, 241, 0.66);
+}
+
+.mos-particles-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 0 4px 2px;
+}
+
+.mos-particles-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mos-particles-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 232, 240, 0.56);
+  white-space: nowrap;
+}
+
+.mos-particles-label b {
+  font-family: var(--mono, "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: #fff6f9;
+  font-variant-numeric: tabular-nums;
+}
+
+.mos-particles-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 224, 236, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mos-particles-seg button {
+  min-width: 38px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 236, 243, 0.68);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.mos-particles-seg button:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.mos-particles-seg button.is-active {
+  background: linear-gradient(140deg, var(--mos-p-c0), var(--mos-p-c1) 55%, var(--mos-p-c2));
+  color: #371223;
+  font-weight: 600;
+  box-shadow: 0 8px 16px -10px rgba(255, 122, 166, 0.95);
+}
+
+.mos-particles-speed {
+  flex: 1 1 190px;
+  min-width: 160px;
+  max-width: 280px;
+  gap: 10px;
+}
+
+.mos-particles-range {
+  flex: 1;
+  min-width: 72px;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.mos-particles-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--mos-p-accent), rgba(255, 255, 255, 0.2));
+}
+
+.mos-particles-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 2px solid var(--mos-p-accent);
+  background: #fff7fa;
+  box-shadow: 0 0 12px 2px var(--mos-p-accent-soft);
+}
+
+.mos-particles-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--mos-p-accent), rgba(255, 255, 255, 0.2));
+}
+
+.mos-particles-range::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid var(--mos-p-accent);
+  background: #fff7fa;
+  box-shadow: 0 0 12px 2px var(--mos-p-accent-soft);
+}
+
+.mos-particles-palettes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mos-particles-swatch {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.mos-particles-swatch > span {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: conic-gradient(from 210deg, var(--s0), var(--s1), var(--s2), var(--s0));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.mos-particles-swatch:hover {
+  transform: translateY(-1px) scale(1.06);
+}
+
+.mos-particles-swatch.is-active {
+  border-color: #fff;
+  box-shadow:
+    0 0 0 2px var(--mos-p-accent-soft),
+    0 0 14px 1px var(--mos-p-accent-soft);
+}
+
+/* ---------------------------- WebGL 降级 / 上下文丢失 ---------------------------- */
+
+.mos-particles.is-fallback {
+  background:
+    radial-gradient(82% 72% at 16% 10%, rgba(255, 157, 191, 0.26), rgba(255, 157, 191, 0) 62%),
+    radial-gradient(70% 62% at 88% 88%, rgba(255, 196, 138, 0.2), rgba(255, 196, 138, 0) 62%),
+    linear-gradient(160deg, #2a1122, #140810 72%);
+}
+
+.mos-particles.is-fallback .mos-particles-canvas,
+.mos-particles.is-fallback .mos-particles-vignette,
+.mos-particles.is-fallback .mos-particles-cursor,
+.mos-particles.is-fallback .mos-particles-top,
+.mos-particles.is-fallback .mos-particles-bottom {
+  display: none;
+}
+
+.mos-particles-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+}
+
+.mos-particles-fallback-card {
+  width: min(460px, 100%);
+  padding: 26px 28px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 224, 236, 0.24);
+  background: linear-gradient(155deg, rgba(255, 251, 253, 0.14), rgba(35, 15, 26, 0.68));
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow:
+    0 34px 64px -32px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.mos-particles-fallback-card h3 {
+  margin: 10px 0 8px;
+  font-family: var(--serif, "Noto Serif SC", "Songti SC", serif);
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #fff7fa;
+}
+
+.mos-particles-fallback-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: rgba(255, 236, 243, 0.74);
+  overflow-wrap: anywhere;
+}
+
+.mos-particles-fallback-tips {
+  margin: 16px 0 0;
+  padding: 14px 0 0 18px;
+  border-top: 1px solid rgba(255, 224, 236, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgba(255, 234, 242, 0.62);
+}
+
+.mos-particles-fallback-tips li::marker {
+  color: var(--mos-p-accent);
+}
+
+.mos-particles-lost {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(11, 4, 8, 0.56);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+}
+
+.mos-particles-lost-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 22px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 224, 236, 0.26);
+  background: linear-gradient(155deg, rgba(52, 22, 38, 0.92), rgba(24, 10, 19, 0.94));
+  box-shadow: 0 26px 52px -26px rgba(0, 0, 0, 0.95);
+}
+
+.mos-particles-lost-card b {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #fff7fa;
+}
+
+.mos-particles-lost-card span {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: rgba(255, 232, 240, 0.66);
+}
+
+.mos-particles-spinner {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: var(--mos-p-accent);
+  animation: mos-particles-spin 0.9s linear infinite;
+}
+
+@keyframes mos-particles-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ---------------------------- 容器自适应 ---------------------------- */
+
+@container mos-particles (max-width: 700px) {
+  .mos-particles-top {
+    padding: 14px 14px 0;
+    gap: 10px;
+  }
+
+  .mos-particles-heading {
+    max-width: 55%;
+  }
+
+  .mos-particles-eyebrow {
+    gap: 6px;
+    font-size: 8.5px;
+    letter-spacing: 0.16em;
+  }
+
+  .mos-particles-eyebrow em {
+    display: none;
+  }
+
+  .mos-particles-title-row {
+    margin-top: 5px;
+    gap: 6px;
+  }
+
+  .mos-particles-title {
+    font-size: clamp(23px, 5.6cqw + 6px, 28px);
+  }
+
+  .mos-particles-badge {
+    display: none;
+  }
+
+  .mos-particles-desc {
+    margin-top: 4px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .mos-particles-hud {
+    gap: 5px;
+  }
+
+  .mos-particles-stat {
+    min-width: 46px;
+    padding: 6px 8px;
+    border-radius: 11px;
+  }
+
+  .mos-particles-stat span {
+    font-size: 8px;
+    letter-spacing: 0.12em;
+  }
+
+  .mos-particles-stat b {
+    font-size: 13px;
+  }
+
+  .mos-particles-pause {
+    height: 42px;
+    padding: 0 10px;
+    gap: 5px;
+    border-radius: 11px;
+    font-size: 11px;
+  }
+
+  .mos-particles-bottom {
+    gap: 8px;
+    padding: 0 10px 10px;
+  }
+
+  .mos-particles-hint {
+    padding: 6px 10px;
+    font-size: 10.5px;
+    gap: 6px;
+  }
+
+  .mos-particles-dock {
+    gap: 8px;
+    padding: 9px;
+    border-radius: 18px;
+  }
+
+  .mos-particles-effects {
+    display: flex;
+    gap: 5px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  .mos-particles-effects::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mos-particles-chip {
+    flex: 0 0 auto;
+    gap: 6px;
+    padding: 6px 9px;
+    border-radius: 11px;
+  }
+
+  .mos-particles-chip-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+  }
+
+  .mos-particles-chip-icon svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .mos-particles-chip-text b {
+    font-size: 12px;
+  }
+
+  .mos-particles-chip-text small {
+    display: none;
+  }
+
+  .mos-particles-controls {
+    gap: 7px 10px;
+    padding: 0 2px 1px;
+  }
+
+  .mos-particles-label {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+
+  .mos-particles-seg button {
+    min-width: 34px;
+    height: 24px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .mos-particles-speed {
+    flex: 1 1 120px;
+    min-width: 130px;
+    max-width: none;
+    gap: 8px;
+  }
+
+  .mos-particles-swatch {
+    width: 22px;
+    height: 22px;
+  }
+
+  .mos-particles-cursor {
+    width: 34px;
+    height: 34px;
+    margin: -17px 0 0 -17px;
+  }
+
+  .mos-particles-cursor.is-hand {
+    width: 44px;
+    height: 44px;
+    margin: -22px 0 0 -22px;
+  }
+
+  .mos-particles-fallback {
+    padding: 16px;
+  }
+
+  .mos-particles-fallback-card {
+    padding: 20px 20px;
+    border-radius: 18px;
+  }
+
+  .mos-particles-fallback-card h3 {
+    font-size: 20px;
+  }
+}
+
+@container mos-particles (max-width: 440px) {
+  .mos-particles-heading {
+    max-width: 52%;
+  }
+
+  .mos-particles-title {
+    font-size: 23px;
+  }
+
+  .mos-particles-palettes {
+    gap: 5px;
+  }
+
+  .mos-particles-swatch {
+    width: 21px;
+    height: 21px;
+  }
+
+  .mos-particles-chip {
+    padding: 5px 8px;
+  }
+
+  .mos-particles-pause {
+    padding: 0 9px;
+    gap: 4px;
+  }
+}
+
+/* 视口级：容器圆角与矮屏收紧 */
+@media (max-width: 720px) {
+  .mos-particles {
+    border-radius: 20px;
+  }
+}
+
+@media (max-width: 480px) {
+  .mos-particles {
+    border-radius: 18px;
+  }
+}
+
+@media (max-height: 640px) {
+  .mos-particles-top {
+    padding-top: 10px;
+  }
+
+  .mos-particles-eyebrow {
+    font-size: 8.5px;
+  }
+
+  .mos-particles-title {
+    font-size: 26px;
+  }
+
+  .mos-particles-desc,
+  .mos-particles-hint {
+    display: none;
+  }
+
+  .mos-particles-bottom {
+    gap: 6px;
+    padding-bottom: 8px;
+  }
+
+  .mos-particles-dock {
+    gap: 6px;
+    padding: 7px 9px;
+    border-radius: 16px;
+  }
+
+  .mos-particles-chip {
+    padding: 4px 8px;
+  }
+
+  .mos-particles-chip-icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  .mos-particles-chip-text small {
+    display: none;
+  }
+
+  .mos-particles-seg button {
+    min-width: 34px;
+    height: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mos-particles-cursor,
+  .mos-particles-chip,
+  .mos-particles-pause,
+  .mos-particles-swatch {
+    transition: none;
+  }
+
+  .mos-particles-cursor.is-hand::after,
+  .mos-particles-spinner {
+    animation-duration: 3s;
+  }
+}
