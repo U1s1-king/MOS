@@ -62,7 +62,7 @@
   height: 100%;
   background: #120810;
   touch-action: none;
-  cursor: crosshair;
+  cursor: none;
   outline: none;
 }
 
@@ -101,9 +101,9 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 5px;
-  height: 5px;
-  margin: -2.5px 0 0 -2.5px;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 0 12px 3px var(--mos-p-accent);
@@ -111,6 +111,19 @@
 
 .mos-particles-cursor.is-on {
   opacity: 1;
+}
+
+.mos-particles-cursor.is-down {
+  border-color: rgba(255, 255, 255, 0.95);
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0) 64%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    0 0 30px 6px var(--mos-p-accent-soft);
+}
+
+.mos-particles-cursor.is-down > span {
+  transform: scale(1.75);
+  box-shadow: 0 0 18px 5px var(--mos-p-accent);
 }
 
 .mos-particles-cursor.is-hand {
@@ -684,6 +697,14 @@ body.obs-mode .mos-particles-capture {
   letter-spacing: 0.02em;
   box-shadow: 0 12px 26px -18px rgba(0, 0, 0, 0.85);
 }
+.mos-particles-shortcut {
+  margin-left: 2px;
+  padding-left: 9px;
+  border-left: 1px solid rgba(255, 224, 236, 0.18);
+  color: rgba(255, 236, 243, 0.56);
+  font-size: 10px;
+  white-space: nowrap;
+}
 
 .mos-particles-hint svg {
   flex: none;
@@ -716,7 +737,7 @@ body.obs-mode .mos-particles-capture {
 
 .mos-particles-effects {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
 

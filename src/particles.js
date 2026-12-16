@@ -15,6 +15,9 @@ export const PARTICLE_EFFECTS = Object.freeze([
   Object.freeze({ id: 'fireworks', name: '烟花', desc: '夜空自动升起花火，点击任意位置即可绽放。' }),
   Object.freeze({ id: 'embers', name: '余烬', desc: '篝火余烬扶摇而上，轻点让火星四散飞舞。' }),
   Object.freeze({ id: 'bubbles', name: '深海', desc: '深海气泡缓缓上浮，水光与涟漪随指尖晃动。' }),
+  Object.freeze({ id: 'snow', name: '雪境', desc: '极夜深雪缓缓飘落，指尖拂过卷起雪雾，轻点炸开一蓬雪尘。' }),
+  Object.freeze({ id: 'fireflies', name: '萤火', desc: '夏夜萤火在林间明灭游走，指尖可聚拢，轻点让流萤四散。' }),
+  Object.freeze({ id: 'confetti', name: '庆典', desc: '彩色纸带与亮片纷落，双击或捏合让全场炸开。' }),
 ]);
 
 const EFFECT_META = {};
@@ -50,6 +53,21 @@ const PALETTE_DEFS = [
     id: 'moon', name: '月白', accent: '#e9ecff',
     colors: ['#ffffff', '#e9ecff', '#c7d3ff', '#ffd9ea'],
     bg: ['#0b0d16', '#141829', '#202441'],
+  },
+  {
+    id: 'frost', name: '霜蓝', accent: '#cfe9ff',
+    colors: ['#ffffff', '#d7f0ff', '#9fd8ff', '#c7c4ff'],
+    bg: ['#04101c', '#082036', '#0e3350'],
+  },
+  {
+    id: 'firefly', name: '萤金', accent: '#ffe58a',
+    colors: ['#fff8d6', '#ffe58a', '#b6ff8a', '#7dffd0'],
+    bg: ['#06140f', '#0b231a', '#123526'],
+  },
+  {
+    id: 'confetti', name: '庆典', accent: '#ffd166',
+    colors: ['#fff3d6', '#ffd166', '#ff7a9c', '#7ce0ff'],
+    bg: ['#100b1e', '#1b1236', '#2c1a4d'],
   },
 ];
 
@@ -111,6 +129,24 @@ const FX_UI = {
     sub: '气泡 · 水光',
     hint: '指针 / 手势 / 面部拨开气泡；点击、捏合或张嘴激起涟漪',
     icon: '<circle cx="9.2" cy="14.2" r="5.4"/><circle cx="17.4" cy="7.2" r="2.5"/><circle cx="17.8" cy="17.6" r="1.7"/><path d="M6.9 11.6c.6-1.2 1.6-1.9 2.8-2.1"/>',
+  },
+  snow: {
+    tag: 'SNOW',
+    sub: '雪境 · 极夜',
+    hint: '指针 / 手势 / 面部卷起雪雾；点击、捏合或张嘴炸开雪尘',
+    icon: '<path d="M12 2.8v18.4M3.2 7.4l17.6 9.2M20.8 7.4L3.2 16.6"/><path d="M9.4 4.6L12 7l2.6-2.4M9.4 19.4L12 17l2.6 2.4M4.8 10.4l3.3.7-.8-3.3M19.2 13.6l-3.3-.7.8 3.3"/>',
+  },
+  fireflies: {
+    tag: 'FIREFLIES',
+    sub: '萤火 · 夏夜',
+    hint: '指针聚集萤火、手势 / 面部拨动；点击、捏合或张嘴让流萤四散',
+    icon: '<circle cx="12" cy="12" r="2"/><path d="M12 4.2v2.6M12 17.2v2.6M4.2 12h2.6M17.2 12h2.6M6.5 6.5l1.8 1.8M15.7 15.7l1.8 1.8M17.5 6.5l-1.8 1.8M8.3 15.7l-1.8 1.8"/>',
+  },
+  confetti: {
+    tag: 'CONFETTI',
+    sub: '庆典 · 纸带',
+    hint: '指针 / 手势 / 面部卷起纸带；点击、捏合或张嘴撒出漫天彩纸',
+    icon: '<path d="M4.6 5.2l4.6 2.2-1.8 4.4-4.6-2.2zM14.8 3.8l2.4 4.2-4 2.4-2.4-4.2zM15.6 12.2l4.2 1.2-1 4.6-4.2-1.2zM7 14.2l3.2 3-2.6 3.6-3.2-3z"/><path d="M11.8 11.2l1.8-1.4M12.2 16.6l2.8-.6"/>',
   },
 };
 
@@ -808,6 +844,228 @@ void main() {
 `;
 
 /* ------------------------------------------------------------------ */
+/* 雪境 / 萤火 / 庆典 着色器                                            */
+/* ------------------------------------------------------------------ */
+
+/* ---------------------------- 雪境 ---------------------------- */
+
+const SNOW_BG = `${FRAG_HEAD}
+varying vec2 vUv;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
+uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
+${GLSL_NOISE}
+void main() {
+  vec2 uv = vUv;
+  vec2 w = (uv * 2.0 - 1.0) * vec2(uAspect, 1.0);
+  float t = uTime;
+  vec3 col = mix(uBg0, uBg1, smoothstep(0.0, 1.0, uv.y));
+  col = mix(col, uBg2, (1.0 - smoothstep(0.0, 0.55, uv.y)) * 0.65);
+  vec2 moon = vec2(0.62 * uAspect, 0.58);
+  float md = length(w - moon);
+  col += uCol3 * exp(-md * 2.6) * 0.34;
+  col += uCol0 * exp(-md * 7.5) * 0.42;
+  col += uCol1 * exp(-md * 1.5) * 0.12;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    vec2 bp = w * (6.0 + fi * 2.6) + vec2(fi * 4.1, fi * 2.7);
+    vec2 cell = floor(bp);
+    vec2 f = fract(bp) - 0.5;
+    float rnd = hash21(cell + fi * 11.3);
+    vec2 off = (hash22(cell + 5.7) - 0.5) * 0.42;
+    float d = length(f - off);
+    float tw = 0.55 + 0.45 * sin(t * (0.7 + rnd * 1.6) + rnd * 30.0);
+    col += uCol0 * smoothstep(0.11, 0.0, d) * step(0.78, rnd) * tw * 0.7;
+  }
+  float mist = fbm3(vec2(w.x * 0.8 + t * 0.012, w.y * 0.9 - t * 0.01) + 3.7);
+  col += mix(uCol1, uCol2, mist) * smoothstep(0.35, 0.95, mist) * 0.12;
+  float ridge = -0.62 + 0.10 * sin(w.x * 1.7 + 0.8) + 0.05 * sin(w.x * 3.1 - 1.4);
+  col = mix(col, mix(uBg0, uBg2, 0.55), smoothstep(0.02, -0.06, w.y - ridge));
+  col += uCol1 * exp(-length(w - uPointer) * 3.0) * uPointerPower * 0.10;
+  float ringR = uClickAge * 2.7;
+  float rd = abs(length(w - uClick) - ringR);
+  col += mix(uCol0, uCol2, 0.5) * exp(-rd * rd * 170.0) * exp(-uClickAge * 2.4) * 0.4;
+  float vig = 1.0 - smoothstep(0.45, 1.25, length(uv - 0.5) * 1.75);
+  col *= 0.6 + 0.4 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const SNOW_SPRITE = `${FRAG_HEAD}
+varying vec2 vWorld;
+varying vec4 vLook;
+varying vec4 vExtra;
+uniform vec3 uCol0, uCol1, uCol2, uCol3;
+uniform vec2 uPointer;
+uniform float uPointerPower;
+void main() {
+  vec2 vUv = gl_PointCoord;
+  vec2 p = vUv * 2.0 - 1.0;
+  p.y = -p.y;
+  float ca = cos(vLook.y);
+  float sa = sin(vLook.y);
+  vec2 q = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+  float r = length(q);
+  if (r > 1.08) discard;
+  float ang = atan(q.y, q.x);
+  float arms = pow(abs(cos(ang * 3.0 + vExtra.x * 0.8)), 5.0);
+  float feather = 0.22 + 0.78 * arms;
+  float body = smoothstep(0.14, 0.02, r - 0.76 * feather * (1.0 - 0.36 * r));
+  float core = exp(-r * r * 22.0);
+  float mask = clamp(body * 0.9 + core * 0.8, 0.0, 1.0);
+  vec3 col = mix(uCol1, uCol2, vLook.z * 0.7);
+  col = mix(col, uCol0, core * 0.75 + 0.2);
+  col += uCol0 * exp(-length(vWorld - uPointer) * 4.0) * uPointerPower * 0.35;
+  float alpha = vLook.w * mask * (0.6 + 0.4 * core);
+  if (alpha < 0.01) discard;
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+/* ---------------------------- 萤火 ---------------------------- */
+
+const FIREFLY_BG = `${FRAG_HEAD}
+varying vec2 vUv;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
+uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
+${GLSL_NOISE}
+void main() {
+  vec2 uv = vUv;
+  vec2 w = (uv * 2.0 - 1.0) * vec2(uAspect, 1.0);
+  float t = uTime;
+  vec3 col = mix(uBg0, uBg1, smoothstep(0.0, 1.0, uv.y));
+  col = mix(col, uBg2, (1.0 - smoothstep(0.0, 0.62, uv.y)) * 0.55);
+  float mist = fbm3(vec2(w.x * 0.65 + t * 0.015, w.y * 0.85 - t * 0.008) + 1.3);
+  col += mix(uCol2, uCol3, mist) * smoothstep(0.36, 0.92, mist) * 0.11;
+  float trees = smoothstep(0.6, 0.92, fbm3(vec2(w.x * 2.1 + 4.0, t * 0.015) + 7.0)) * smoothstep(0.2, -0.85, w.y);
+  col *= 1.0 - trees * 0.35;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    vec2 bp = w * (2.2 + fi * 1.3) + vec2(t * (0.03 + fi * 0.01), t * (0.02 - fi * 0.008));
+    vec2 cell = floor(bp);
+    vec2 f = fract(bp) - 0.5;
+    float rnd = hash21(cell + fi * 5.3);
+    vec2 off = (hash22(cell + 1.7) - 0.5) * 0.36;
+    float r = 0.06 + rnd * 0.15;
+    float d = length(f - off);
+    float disc = 1.0 - smoothstep(r * 0.45, r, d);
+    float tw = 0.45 + 0.55 * sin(t * (0.5 + rnd * 1.2) + rnd * 26.0);
+    col += mix(uCol1, uCol2, rnd) * disc * (0.35 + 0.4 * tw) * 0.12;
+  }
+  col += uCol1 * exp(-length(w - uPointer) * 3.0) * uPointerPower * 0.10;
+  float ringR = uClickAge * 2.6;
+  float rd = abs(length(w - uClick) - ringR);
+  col += mix(uCol1, uCol3, 0.5) * exp(-rd * rd * 180.0) * exp(-uClickAge * 2.4) * 0.38;
+  float vig = 1.0 - smoothstep(0.45, 1.25, length(uv - 0.5) * 1.75);
+  col *= 0.58 + 0.42 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const FIREFLY_SPRITE = `${FRAG_HEAD}
+varying vec2 vWorld;
+varying vec4 vLook;
+varying vec4 vExtra;
+uniform vec3 uCol0, uCol1, uCol2, uCol3;
+uniform vec2 uPointer;
+uniform float uPointerPower;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  p.y = -p.y;
+  float r = length(p);
+  if (r > 1.0) discard;
+  float core = exp(-r * r * 28.0);
+  float glow = exp(-r * r * 5.6);
+  float halo = exp(-r * r * 2.1);
+  vec3 col = mix(uCol1, uCol2, vLook.z);
+  col = mix(col, uCol0, core * 0.85);
+  col += mix(uCol0, uCol3, 0.4) * halo * 0.32;
+  col += uCol0 * exp(-length(vWorld - uPointer) * 5.0) * uPointerPower * 0.35;
+  float alpha = (core * 0.9 + glow * 0.55 + halo * 0.16) * vLook.w;
+  if (alpha < 0.008) discard;
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+}
+`;
+
+/* ---------------------------- 庆典 ---------------------------- */
+
+const CONFETTI_BG = `${FRAG_HEAD}
+varying vec2 vUv;
+uniform float uTime, uAspect, uDensity, uPointerPower, uClickAge, uPulse, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink;
+uniform vec2 uPointer, uClick, uFace;
+uniform vec3 uCol0, uCol1, uCol2, uCol3, uBg0, uBg1, uBg2, uAccent;
+${GLSL_NOISE}
+void main() {
+  vec2 uv = vUv;
+  vec2 w = (uv * 2.0 - 1.0) * vec2(uAspect, 1.0);
+  float t = uTime;
+  vec3 col = mix(uBg0, uBg1, smoothstep(0.0, 1.0, uv.y));
+  col = mix(col, uBg2, (1.0 - smoothstep(0.0, 0.46, uv.y)) * 0.55);
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    vec2 lp = vec2((-0.78 + fi * 0.78) * uAspect, 1.02);
+    float ld = length(w - lp);
+    float sway = 0.5 + 0.5 * sin(t * 0.8 + fi * 2.1);
+    col += mix(uCol1, uCol2, fi * 0.5) * exp(-ld * ld * (1.6 - 0.4 * sway)) * 0.24 * (0.7 + 0.3 * sway);
+  }
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    vec2 bp = w * (2.8 + fi * 1.1) + vec2(t * (0.04 - fi * 0.015), t * (0.025 + fi * 0.01));
+    vec2 cell = floor(bp);
+    vec2 f = fract(bp) - 0.5;
+    float rnd = hash21(cell + fi * 8.1);
+    vec2 off = (hash22(cell + 4.4) - 0.5) * 0.38;
+    float r = 0.05 + rnd * 0.13;
+    float d = length(f - off);
+    float disc = 1.0 - smoothstep(r * 0.55, r, d);
+    float tw = 0.5 + 0.5 * sin(t * (0.7 + rnd) + rnd * 30.0);
+    col += mix(uCol1, uCol3, rnd) * disc * (0.3 + 0.35 * tw) * 0.10;
+  }
+  float floorY = -0.82;
+  col = mix(col, uBg0 * 1.25, smoothstep(0.0, 0.14, floorY - w.y) * 0.55);
+  col += uCol1 * exp(-length(w - uPointer) * 3.2) * uPointerPower * 0.10;
+  float ringR = uClickAge * 2.5;
+  float rd = abs(length(w - uClick) - ringR);
+  col += mix(uCol1, uCol2, 0.5) * exp(-rd * rd * 190.0) * exp(-uClickAge * 2.4) * 0.38;
+  float vig = 1.0 - smoothstep(0.45, 1.25, length(uv - 0.5) * 1.75);
+  col *= 0.6 + 0.4 * vig;
+  col = faceGlow(col, w, uFace, uFacePower, uFaceOpen, uFaceSmile, uFaceBlink, uTime, uCol0, uCol1, uCol3);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const CONFETTI_SPRITE = `${FRAG_HEAD}
+varying vec2 vWorld;
+varying vec4 vLook;
+varying vec4 vExtra;
+uniform vec3 uCol0, uCol1, uCol2, uCol3;
+uniform vec2 uPointer;
+uniform float uPointerPower;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  p.y = -p.y;
+  float ca = cos(vLook.y);
+  float sa = sin(vLook.y);
+  vec2 q = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+  float dx = abs(q.x) - 0.58;
+  float dy = abs(q.y) - 0.26;
+  float d = length(max(vec2(dx, dy), 0.0)) + min(max(dx, dy), 0.0) - 0.13;
+  float mask = 1.0 - smoothstep(-0.04, 0.055, d);
+  if (mask < 0.008) discard;
+  float stripe = 0.5 + 0.5 * sin(q.y * 22.0 + vExtra.x * 6.0);
+  vec3 col = mix(uCol1, uCol2, vLook.z);
+  col = mix(col, uCol3, smoothstep(0.45, 0.95, stripe) * 0.45);
+  col = mix(col, uCol0, smoothstep(0.08, 0.42, abs(q.x)) * 0.32);
+  col += uCol0 * exp(-length(vWorld - uPointer) * 4.0) * uPointerPower * 0.28;
+  float alpha = vLook.w * mask * (0.82 + 0.18 * stripe);
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+/* ------------------------------------------------------------------ */
 /* 烟花辅助函数（粒子池、升空、爆炸）                                     */
 /* ------------------------------------------------------------------ */
 
@@ -1008,7 +1266,7 @@ function fwEmitFountain(fx, x, y, count) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 六个效果：init / update / burst                                     */
+/* 九个效果：init / update / burst                                     */
 /* ------------------------------------------------------------------ */
 
 const FX = {
@@ -2177,6 +2435,570 @@ const FX = {
       }
     },
   },
+
+  /* ---------------------------- 雪境 ---------------------------- */
+  snow: {
+    palette: 'frost',
+    shaders: { bg: SNOW_BG, sprite: SNOW_SPRITE, additive: false, trail: false },
+    init(fx, env) {
+      const n = fx.count;
+      const rng = fx.rng;
+      const aspect = env.aspect;
+      fx.fall = new Float32Array(n);
+      fx.sway = new Float32Array(n);
+      fx.phase = new Float32Array(n);
+      fx.baseAlpha = new Float32Array(n);
+      fx.rot = new Float32Array(n);
+      fx.spin = new Float32Array(n);
+      const { pos, vel, look, extra } = fx;
+      const mx = aspect + 0.25;
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const k = i * 4;
+        const size = 0.008 + Math.pow(rng(), 1.9) * 0.03;
+        const alpha = 0.42 + rng() * 0.44;
+        const rot = rng() * TAU;
+        const spin = (rng() * 2 - 1) * (0.25 + rng() * 0.85);
+        const phase = rng() * TAU;
+        pos[j] = (rng() * 2 - 1) * mx;
+        pos[j + 1] = rng() * 2.6 - 1.3;
+        vel[j] = 0;
+        vel[j + 1] = 0;
+        fx.fall[i] = 0.035 + rng() * 0.085;
+        fx.sway[i] = 0.015 + rng() * 0.045;
+        fx.phase[i] = phase;
+        fx.baseAlpha[i] = alpha;
+        fx.rot[i] = rot;
+        fx.spin[i] = spin;
+        look[k] = size;
+        look[k + 1] = rot;
+        look[k + 2] = rng();
+        look[k + 3] = alpha;
+        extra[k] = rng();
+        extra[k + 1] = rng();
+        extra[k + 2] = phase;
+        extra[k + 3] = spin;
+      }
+      fx.emitTimer = 0;
+      fx.activeCount = n;
+    },
+    update(fx, dt, time, pointer, click, face, hand2) {
+      const n = fx.count;
+      const { pos, vel, look } = fx;
+      const { fall, sway, phase, baseAlpha, rot, spin } = fx;
+      const aspect = fx.aspect;
+      const rng = fx.rng;
+      const wind = 0.055 + 0.04 * Math.sin(time * 0.19) + 0.025 * Math.sin(time * 0.47 + 1.1);
+      const pstr = pointer.strength;
+      const px = pointer.x;
+      const py = pointer.y;
+      const PR2 = 0.42 * 0.42;
+      const k = Math.min(1, dt * 1.5);
+      const mx = aspect + 0.25;
+      const fstr = face.strength;
+      const fopen = face.open;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
+      if (fx.emitTimer > 0) fx.emitTimer -= dt;
+      if (fstr > 0.2 && fopen > 0.35 && fx.emitTimer <= 0) {
+        fx.emitTimer = 0.13;
+        const m = 2 + Math.floor(fopen * 5);
+        for (let c = 0; c < m; c++) {
+          const i = (rng() * n) | 0;
+          const j = i * 2;
+          const kk = i * 4;
+          const a = rng() * TAU;
+          const rr = Math.sqrt(rng()) * 0.12;
+          pos[j] = fx0 + Math.cos(a) * rr;
+          pos[j + 1] = fy0 + Math.sin(a) * rr;
+          const sp = 0.28 + rng() * 0.62;
+          vel[j] = Math.cos(a) * sp;
+          vel[j + 1] = Math.sin(a) * sp * 0.8 + 0.08;
+          const r = rng() * TAU;
+          rot[i] = r;
+          look[kk + 1] = r;
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const kk = i * 4;
+        let x = pos[j];
+        let y = pos[j + 1];
+        let vx = vel[j];
+        let vy = vel[j + 1];
+        const ph = phase[i];
+        const tvx = wind + Math.sin(time * (0.55 + sway[i] * 5.0) + ph) * sway[i];
+        const tvy = -fall[i] + Math.cos(time * 0.7 + ph * 1.5) * 0.018;
+        vx += (tvx - vx) * k;
+        vy += (tvy - vy) * k;
+        if (pstr > 0.01) {
+          const dx = x - px;
+          const dy = y - py;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < PR2) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / PR2) * pstr;
+            vx += (nx * 1.2 - ny * 1.35) * f * dt * 5.2;
+            vy += (ny * 1.2 + nx * 1.35) * f * dt * 5.2;
+            x += (nx * 0.8 - ny * 0.6) * f * dt * 1.7;
+            y += (ny * 0.8 + nx * 0.6) * f * dt * 1.7;
+          }
+        }
+        if (fstr > 0.01) {
+          const dx = x - fx0;
+          const dy = y - fy0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.49) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.49) * fstr;
+            const pull = -0.45 + fopen * 1.5;
+            vx += (nx * pull - ny * 1.0) * f * dt * 2.8;
+            vy += (ny * pull + nx * 1.0) * f * dt * 2.8;
+          }
+        }
+        if (h2s > 0.01) {
+          const dx = x - h2x;
+          const dy = y - h2y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.2) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.2) * h2s;
+            vx += (nx * -0.4 - ny * 0.9) * f * dt * 2.4;
+            vy += (ny * -0.4 + nx * 0.9) * f * dt * 2.4;
+          }
+        }
+        x += vx * dt;
+        y += vy * dt;
+        if (y < -1.32) {
+          y = 1.24;
+          x = (rng() * 2 - 1) * mx;
+          vx *= 0.25;
+          vy = -fall[i];
+        } else if (y > 1.4) {
+          y = -1.25;
+          x = (rng() * 2 - 1) * mx;
+          vx *= 0.25;
+        }
+        if (x > mx) x = -mx;
+        else if (x < -mx) x = mx;
+        pos[j] = x;
+        pos[j + 1] = y;
+        vel[j] = vx;
+        vel[j + 1] = vy;
+        const r = rot[i] + spin[i] * dt * 0.8;
+        rot[i] = r;
+        look[kk + 1] = r;
+        look[kk + 3] = baseAlpha[i] * (0.78 + 0.22 * Math.sin(time * 1.2 + ph * 2.5));
+      }
+      fx.activeCount = n;
+    },
+    burst(fx, x, y, power) {
+      const n = fx.count;
+      const rng = fx.rng;
+      const { pos, vel, look } = fx;
+      const pw = power == null ? 1 : Math.max(0.2, Math.min(1.6, power));
+      const m = Math.min(n, Math.max(14, Math.round(n * 0.04 * (0.6 + 0.6 * pw))));
+      for (let c = 0; c < m; c++) {
+        const i = (rng() * n) | 0;
+        const j = i * 2;
+        const kk = i * 4;
+        const a = rng() * TAU;
+        const rr = Math.sqrt(rng()) * 0.2;
+        pos[j] = x + Math.cos(a) * rr;
+        pos[j + 1] = y + Math.sin(a) * rr;
+        const sp = (0.4 + rng() * 1.0) * (0.7 + 0.45 * pw);
+        vel[j] = Math.cos(a) * sp;
+        vel[j + 1] = Math.sin(a) * sp * 0.85 + 0.18;
+        look[kk + 3] = 0.5 + rng() * 0.4;
+      }
+      const R2 = 0.62 * 0.62;
+      const push = 1.8 * (0.55 + 0.6 * pw);
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const dx = pos[j] - x;
+        const dy = pos[j + 1] - y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < R2) {
+          const d = Math.sqrt(d2) + 1e-4;
+          const f = 1 - d2 / R2;
+          vel[j] += (dx / d) * f * push;
+          vel[j + 1] += (dy / d) * f * push + 0.1 * f;
+        }
+      }
+    },
+  },
+
+  /* ---------------------------- 萤火 ---------------------------- */
+  fireflies: {
+    palette: 'firefly',
+    shaders: { bg: FIREFLY_BG, sprite: FIREFLY_SPRITE, additive: true, trail: false },
+    init(fx, env) {
+      const n = fx.count;
+      const rng = fx.rng;
+      const aspect = env.aspect;
+      fx.phase = new Float32Array(n);
+      fx.freq = new Float32Array(n);
+      fx.amp = new Float32Array(n);
+      fx.baseAlpha = new Float32Array(n);
+      const { pos, vel, look, extra } = fx;
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const k = i * 4;
+        const size = 0.006 + Math.pow(rng(), 1.7) * 0.02;
+        const alpha = 0.5 + rng() * 0.45;
+        pos[j] = (rng() * 2 - 1) * (aspect + 0.16);
+        pos[j + 1] = (rng() * 2 - 1) * 1.16;
+        vel[j] = (rng() * 2 - 1) * 0.08;
+        vel[j + 1] = (rng() * 2 - 1) * 0.08;
+        fx.phase[i] = rng() * TAU;
+        fx.freq[i] = 0.25 + rng() * 0.85;
+        fx.amp[i] = 0.03 + rng() * 0.08;
+        fx.baseAlpha[i] = alpha;
+        look[k] = size;
+        look[k + 1] = 0;
+        look[k + 2] = rng();
+        look[k + 3] = alpha;
+        extra[k] = rng();
+        extra[k + 1] = rng();
+        extra[k + 2] = 0;
+        extra[k + 3] = 0;
+      }
+      fx.activeCount = n;
+    },
+    update(fx, dt, time, pointer, click, face, hand2) {
+      const n = fx.count;
+      const { pos, vel, look } = fx;
+      const { phase, freq, amp, baseAlpha } = fx;
+      const aspect = fx.aspect;
+      const pstr = pointer.strength;
+      const px = pointer.x;
+      const py = pointer.y;
+      const fstr = face.strength;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
+      const damp = Math.exp(-dt * 0.8);
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const kk = i * 4;
+        let x = pos[j];
+        let y = pos[j + 1];
+        let vx = vel[j];
+        let vy = vel[j + 1];
+        const ph = phase[i];
+        const fr = freq[i];
+        const am = amp[i];
+        // 萤火虫式游走：两组不同频率的正弦叠加，再带一点持续漂移
+        vx += (Math.sin(time * fr * 1.7 + ph) * am + Math.sin(time * 0.43 + ph * 2.1) * am * 0.7) * dt * 4.2;
+        vy += (Math.cos(time * fr * 1.3 + ph * 1.3) * am * 0.8 + Math.sin(time * 0.37 + ph * 0.7) * am * 0.6) * dt * 4.2;
+        if (pstr > 0.01) {
+          const dx = x - px;
+          const dy = y - py;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.36) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.36) * pstr;
+            // 指尖轻聚拢并绕指尖缓慢旋转
+            vx += (nx * -0.85 - ny * 0.7) * f * dt * 3.4;
+            vy += (ny * -0.85 + nx * 0.7) * f * dt * 3.4;
+          }
+        }
+        if (fstr > 0.01) {
+          const dx = x - fx0;
+          const dy = y - fy0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.64) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.64) * fstr;
+            vx += (nx * -0.5 - ny * 0.8) * f * dt * 2.6;
+            vy += (ny * -0.5 + nx * 0.8) * f * dt * 2.6;
+          }
+        }
+        if (h2s > 0.01) {
+          const dx = x - h2x;
+          const dy = y - h2y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.36) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.36) * h2s;
+            vx += (nx * -0.5 - ny * 0.9) * f * dt * 3.0;
+            vy += (ny * -0.5 + nx * 0.9) * f * dt * 3.0;
+          }
+        }
+        vx *= damp;
+        vy *= damp;
+        x += vx * dt;
+        y += vy * dt;
+        if (x > aspect + 0.22) x = -aspect - 0.22;
+        else if (x < -aspect - 0.22) x = aspect + 0.22;
+        if (y > 1.24) y = -1.24;
+        else if (y < -1.24) y = 1.24;
+        pos[j] = x;
+        pos[j + 1] = y;
+        vel[j] = vx;
+        vel[j + 1] = vy;
+        const blink = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(time * (0.9 + fr * 0.6) + ph * 2.4));
+        look[kk + 3] = baseAlpha[i] * blink;
+      }
+      fx.activeCount = n;
+    },
+    burst(fx, x, y, power) {
+      const n = fx.count;
+      const rng = fx.rng;
+      const { pos, vel, look } = fx;
+      const pw = power == null ? 1 : Math.max(0.2, Math.min(1.6, power));
+      const R2 = 0.75 * 0.75;
+      const push = 2.0 * (0.55 + 0.6 * pw);
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const dx = pos[j] - x;
+        const dy = pos[j + 1] - y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < R2) {
+          const d = Math.sqrt(d2) + 1e-4;
+          const f = 1 - d2 / R2;
+          const nx = dx / d;
+          const ny = dy / d;
+          vel[j] += (nx * 1.2 - ny * 0.6) * f * push;
+          vel[j + 1] += (ny * 1.2 + nx * 0.6) * f * push;
+          look[i * 4 + 3] = 0.7 + rng() * 0.3;
+        }
+      }
+      const m = Math.min(n, Math.max(8, Math.round(n * 0.012 * pw)));
+      for (let c = 0; c < m; c++) {
+        const i = (rng() * n) | 0;
+        const j = i * 2;
+        const a = rng() * TAU;
+        const rr = Math.sqrt(rng()) * 0.28;
+        pos[j] = x + Math.cos(a) * rr;
+        pos[j + 1] = y + Math.sin(a) * rr;
+        vel[j] = Math.cos(a) * (0.5 + rng() * 0.9) * pw;
+        vel[j + 1] = Math.sin(a) * (0.5 + rng() * 0.9) * pw;
+      }
+    },
+  },
+
+  /* ---------------------------- 庆典 ---------------------------- */
+  confetti: {
+    palette: 'confetti',
+    shaders: { bg: CONFETTI_BG, sprite: CONFETTI_SPRITE, additive: false, trail: false },
+    init(fx, env) {
+      const n = fx.count;
+      const rng = fx.rng;
+      const aspect = env.aspect;
+      fx.fall = new Float32Array(n);
+      fx.spin = new Float32Array(n);
+      fx.phase = new Float32Array(n);
+      fx.sway = new Float32Array(n);
+      fx.baseAlpha = new Float32Array(n);
+      fx.rot = new Float32Array(n);
+      const { pos, vel, look, extra } = fx;
+      const mx = aspect + 0.25;
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const k = i * 4;
+        const size = 0.009 + Math.pow(rng(), 1.5) * 0.026;
+        const alpha = 0.64 + rng() * 0.32;
+        const rot = rng() * TAU;
+        const spin = (rng() * 2 - 1) * (2.0 + rng() * 4.5);
+        const phase = rng() * TAU;
+        pos[j] = (rng() * 2 - 1) * mx;
+        pos[j + 1] = rng() * 2.6 - 1.3;
+        vel[j] = 0;
+        vel[j + 1] = 0;
+        fx.fall[i] = 0.12 + rng() * 0.24;
+        fx.spin[i] = spin;
+        fx.phase[i] = phase;
+        fx.sway[i] = 0.04 + rng() * 0.1;
+        fx.baseAlpha[i] = alpha;
+        fx.rot[i] = rot;
+        look[k] = size;
+        look[k + 1] = rot;
+        look[k + 2] = rng();
+        look[k + 3] = alpha;
+        extra[k] = rng();
+        extra[k + 1] = rng();
+        extra[k + 2] = phase;
+        extra[k + 3] = spin;
+      }
+      fx.emitTimer = 0;
+      fx.activeCount = n;
+    },
+    update(fx, dt, time, pointer, click, face, hand2) {
+      const n = fx.count;
+      const { pos, vel, look } = fx;
+      const { fall, spin, phase, sway, baseAlpha, rot } = fx;
+      const aspect = fx.aspect;
+      const rng = fx.rng;
+      const wind = 0.15 + 0.08 * Math.sin(time * 0.27) + 0.04 * Math.sin(time * 0.63 + 0.8);
+      const pstr = pointer.strength;
+      const px = pointer.x;
+      const py = pointer.y;
+      const PR2 = 0.42 * 0.42;
+      const k = Math.min(1, dt * 2.0);
+      const mx = aspect + 0.25;
+      const fstr = face.strength;
+      const fopen = face.open;
+      const fx0 = face.x;
+      const fy0 = face.y;
+      const h2s = hand2.strength;
+      const h2x = hand2.x;
+      const h2y = hand2.y;
+      if (fx.emitTimer > 0) fx.emitTimer -= dt;
+      if (fstr > 0.2 && fopen > 0.35 && fx.emitTimer <= 0) {
+        fx.emitTimer = 0.1;
+        const m = 3 + Math.floor(fopen * 7);
+        for (let c = 0; c < m; c++) {
+          const i = (rng() * n) | 0;
+          const j = i * 2;
+          const kk = i * 4;
+          const a = rng() * TAU;
+          const rr = Math.sqrt(rng()) * 0.16;
+          pos[j] = fx0 + Math.cos(a) * rr;
+          pos[j + 1] = fy0 + Math.sin(a) * rr;
+          const sp = 0.35 + rng() * 0.8;
+          vel[j] = Math.cos(a) * sp;
+          vel[j + 1] = Math.sin(a) * sp * 0.9 + 0.16;
+          const r = rng() * TAU;
+          rot[i] = r;
+          look[kk + 1] = r;
+          look[kk + 2] = rng();
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const kk = i * 4;
+        let x = pos[j];
+        let y = pos[j + 1];
+        let vx = vel[j];
+        let vy = vel[j + 1];
+        const ph = phase[i];
+        const tvx = wind + Math.sin(time * (1.2 + sway[i] * 4.0) + ph) * sway[i] * 1.3;
+        const tvy = -fall[i] + Math.cos(time * 1.6 + ph * 1.6) * 0.045;
+        vx += (tvx - vx) * k;
+        vy += (tvy - vy) * k;
+        if (pstr > 0.01) {
+          const dx = x - px;
+          const dy = y - py;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < PR2) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / PR2) * pstr;
+            vx += (nx * 1.5 - ny * 1.2) * f * dt * 5.5;
+            vy += (ny * 1.5 + nx * 1.2) * f * dt * 5.5;
+            x += (nx * 0.9 - ny * 0.5) * f * dt * 1.8;
+            y += (ny * 0.9 + nx * 0.5) * f * dt * 1.8;
+          }
+        }
+        if (fstr > 0.01) {
+          const dx = x - fx0;
+          const dy = y - fy0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.49) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.49) * fstr;
+            const pull = -0.5 + fopen * 1.8;
+            vx += (nx * pull - ny * 0.9) * f * dt * 2.8;
+            vy += (ny * pull + nx * 0.9) * f * dt * 2.8;
+          }
+        }
+        if (h2s > 0.01) {
+          const dx = x - h2x;
+          const dy = y - h2y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.2) {
+            const d = Math.sqrt(d2) + 1e-4;
+            const nx = dx / d;
+            const ny = dy / d;
+            const f = (1 - d2 / 0.2) * h2s;
+            vx += (nx * -0.4 - ny * 0.9) * f * dt * 2.4;
+            vy += (ny * -0.4 + nx * 0.9) * f * dt * 2.4;
+          }
+        }
+        x += vx * dt;
+        y += vy * dt;
+        if (y < -1.32) {
+          y = 1.24;
+          x = (rng() * 2 - 1) * mx;
+          vx *= 0.25;
+          vy = -fall[i];
+        } else if (y > 1.4) {
+          y = -1.25;
+          x = (rng() * 2 - 1) * mx;
+          vx *= 0.25;
+        }
+        if (x > mx) x = -mx;
+        else if (x < -mx) x = mx;
+        pos[j] = x;
+        pos[j + 1] = y;
+        vel[j] = vx;
+        vel[j + 1] = vy;
+        const r = rot[i] + (spin[i] + wind * 0.8) * dt;
+        rot[i] = r;
+        look[kk + 1] = r;
+        look[kk + 3] = baseAlpha[i] * (0.82 + 0.18 * Math.sin(time * 2.2 + ph * 2.3));
+      }
+      fx.activeCount = n;
+    },
+    burst(fx, x, y, power) {
+      const n = fx.count;
+      const rng = fx.rng;
+      const { pos, vel, look } = fx;
+      const pw = power == null ? 1 : Math.max(0.2, Math.min(1.6, power));
+      const m = Math.min(n, Math.max(18, Math.round(n * 0.05 * (0.6 + 0.6 * pw))));
+      for (let c = 0; c < m; c++) {
+        const i = (rng() * n) | 0;
+        const j = i * 2;
+        const kk = i * 4;
+        const a = rng() * TAU;
+        const rr = Math.sqrt(rng()) * 0.2;
+        pos[j] = x + Math.cos(a) * rr;
+        pos[j + 1] = y + Math.sin(a) * rr;
+        const sp = (0.55 + rng() * 1.15) * (0.7 + 0.45 * pw);
+        vel[j] = Math.cos(a) * sp;
+        vel[j + 1] = Math.sin(a) * sp * 0.95 + 0.35;
+        const r = rng() * TAU;
+        look[kk + 1] = r;
+        look[kk + 2] = rng();
+        look[kk + 3] = 0.7 + rng() * 0.3;
+      }
+      const R2 = 0.62 * 0.62;
+      const push = 2.2 * (0.55 + 0.6 * pw);
+      for (let i = 0; i < n; i++) {
+        const j = i * 2;
+        const dx = pos[j] - x;
+        const dy = pos[j + 1] - y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < R2) {
+          const d = Math.sqrt(d2) + 1e-4;
+          const f = 1 - d2 / R2;
+          vel[j] += (dx / d) * f * push;
+          vel[j + 1] += (dy / d) * f * push + 0.35 * f;
+        }
+      }
+    },
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -2213,7 +3035,7 @@ function buildTemplate() {
   const hintIcon = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5l5.2 16.2 2.3-6.4 6.5-2.2z"/><path d="M13.6 14.2l4.6 5.2"/></svg>';
 
   return (
-    '<canvas class="mos-particles-canvas" aria-label="粒子实验室画布：移动指针、手势或面部扰动粒子，点击、捏合或张嘴触发绽放"></canvas>' +
+    '<canvas class="mos-particles-canvas" aria-label="粒子实验室画布：移动指针、手势或面部扰动粒子；点击、双击、右键、按住拖动、捏合或张嘴触发不同爆发；滚轮切换效果"></canvas>' +
     '<div class="mos-particles-vignette" aria-hidden="true"></div>' +
     '<div class="mos-particles-cursor" aria-hidden="true"><span></span></div>' +
     '<div class="mos-particles-cursor mos-particles-cursor-2" aria-hidden="true"><span></span></div>' +
@@ -2260,7 +3082,7 @@ function buildTemplate() {
     '</header>' +
 
     '<div class="mos-particles-bottom">' +
-      '<div class="mos-particles-hint">' + hintIcon + '<span data-hint-text>' + FX_UI.sakura.hint + '</span></div>' +
+      '<div class="mos-particles-hint">' + hintIcon + '<span data-hint-text>' + FX_UI.sakura.hint + '</span><span class="mos-particles-shortcut">滚轮切换 · 双击大爆发 · 右键冲击波 · 拖动撒粒子</span></div>' +
       '<div class="mos-particles-dock">' +
         '<div class="mos-particles-effects" role="group" aria-label="粒子效果">' + effectButtons + '</div>' +
         '<div class="mos-particles-controls">' +
@@ -2366,7 +3188,12 @@ class ParticleLibrary {
     this.canvas = null;
     this.refs = null;
 
-    this.pointer = { nx: 0.5, ny: 0.5, x: 0, y: 0, strength: 0, inside: false };
+    this.pointer = { nx: 0.5, ny: 0.5, x: 0, y: 0, strength: 0, inside: false, down: false };
+    this._lastDownAt = 0;
+    this._lastDownX = 0;
+    this._lastDownY = 0;
+    this._dragBurstAt = 0;
+    this._wheelAt = 0;
     // 0–2 只手；slot 0 为第一/主手，slot 1 为第二只手
     this.hands = [
       { x: 0.5, y: 0.5, active: false, down: false, prevDown: false },
@@ -2415,6 +3242,8 @@ class ParticleLibrary {
     this._onCanvasPointerUp = this._onCanvasPointerUp.bind(this);
     this._onCanvasPointerCancel = this._onCanvasPointerCancel.bind(this);
     this._onCanvasPointerLeave = this._onCanvasPointerLeave.bind(this);
+    this._onCanvasContextMenu = this._onCanvasContextMenu.bind(this);
+    this._onCanvasWheel = this._onCanvasWheel.bind(this);
     this._onVisibility = this._onVisibility.bind(this);
     this._onResize = this._onResize.bind(this);
     this._onContextLost = this._onContextLost.bind(this);
@@ -2535,6 +3364,15 @@ class ParticleLibrary {
       burstCount: this.burstCount,
       lastBurstSource: this.lastBurstSource,
       lastBurstAt: this.lastBurstAt,
+      pointer: {
+        nx: Math.round(this.pointer.nx * 1000) / 1000,
+        ny: Math.round(this.pointer.ny * 1000) / 1000,
+        x: Math.round(this.pointer.x * 1000) / 1000,
+        y: Math.round(this.pointer.y * 1000) / 1000,
+        strength: Math.round(this.pointer.strength * 1000) / 1000,
+        inside: this.pointer.inside,
+        down: this.pointer.down,
+      },
     };
   }
 
@@ -2752,9 +3590,11 @@ class ParticleLibrary {
     if (canvas) {
       canvas.removeEventListener('pointerdown', this._onCanvasPointerDown);
       canvas.removeEventListener('pointermove', this._onCanvasPointerMove);
-      canvas.removeEventListener('pointerup', this._onCanvasPointerUp);
-      canvas.removeEventListener('pointercancel', this._onCanvasPointerCancel);
-      canvas.removeEventListener('pointerleave', this._onCanvasPointerLeave);
+    canvas.removeEventListener('pointerup', this._onCanvasPointerUp);
+    canvas.removeEventListener('pointercancel', this._onCanvasPointerCancel);
+    canvas.removeEventListener('pointerleave', this._onCanvasPointerLeave);
+    canvas.removeEventListener('contextmenu', this._onCanvasContextMenu);
+    canvas.removeEventListener('wheel', this._onCanvasWheel);
       canvas.removeEventListener('webglcontextlost', this._onContextLost, false);
       canvas.removeEventListener('webglcontextrestored', this._onContextRestored, false);
     }
@@ -2927,6 +3767,8 @@ class ParticleLibrary {
     this.canvas.addEventListener('pointerup', this._onCanvasPointerUp);
     this.canvas.addEventListener('pointercancel', this._onCanvasPointerCancel);
     this.canvas.addEventListener('pointerleave', this._onCanvasPointerLeave);
+    this.canvas.addEventListener('contextmenu', this._onCanvasContextMenu);
+    this.canvas.addEventListener('wheel', this._onCanvasWheel, { passive: false });
     this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
     this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
     document.addEventListener('visibilitychange', this._onVisibility);
@@ -2984,38 +3826,94 @@ class ParticleLibrary {
   _onCanvasPointerDown(e) {
     if (this.destroyed) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const now = performance.now();
+    const isDouble = e.pointerType === 'mouse' && this._lastDownAt
+      && now - this._lastDownAt < 320
+      && Math.hypot(e.clientX - this._lastDownX, e.clientY - this._lastDownY) < 28;
+    this._lastDownAt = now;
+    this._lastDownX = e.clientX;
+    this._lastDownY = e.clientY;
     this.pointer.inside = true;
+    this.pointer.down = true;
     this._setPointerFromEvent(e);
     if (e.cancelable) e.preventDefault();
+    try { this.canvas.setPointerCapture(e.pointerId); } catch {}
     this._updateCursorFromInput();
-    this._burstAtNormalized(this.pointer.nx, this.pointer.ny, e.pointerType === 'mouse' ? 'mouse' : 'click', 1);
+    const power = isDouble ? 1.5 : 1;
+    this._burstAtNormalized(
+      this.pointer.nx, this.pointer.ny,
+      isDouble ? 'double' : (e.pointerType === 'mouse' ? 'mouse' : 'click'),
+      power,
+    );
+    if (isDouble) {
+      this._pulseCursorDot();
+      this._status('双击大爆发', 'ok');
+    }
   }
 
   _onCanvasPointerMove(e) {
     if (this.destroyed) return;
     this.pointer.inside = true;
     this._setPointerFromEvent(e);
+    if (e.cancelable && this.pointer.down) e.preventDefault();
     this._updateCursorFromInput();
   }
 
   _onCanvasPointerUp(e) {
     if (this.destroyed) return;
+    this.pointer.down = false;
+    try {
+      if (this.canvas.hasPointerCapture && this.canvas.hasPointerCapture(e.pointerId)) {
+        this.canvas.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
     if (e.pointerType === 'touch' || e.pointerType === 'pen') {
       this.pointer.inside = false;
-      this._updateCursorFromInput();
     }
+    this._updateCursorFromInput();
   }
 
-  _onCanvasPointerCancel() {
+  _onCanvasPointerCancel(e) {
     if (this.destroyed) return;
+    this.pointer.down = false;
+    try {
+      if (e && this.canvas.hasPointerCapture && this.canvas.hasPointerCapture(e.pointerId)) {
+        this.canvas.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
     this.pointer.inside = false;
     this._updateCursorFromInput();
   }
 
   _onCanvasPointerLeave() {
     if (this.destroyed) return;
+    if (this.pointer.down) return;
     this.pointer.inside = false;
     this._updateCursorFromInput();
+  }
+
+  _onCanvasContextMenu(e) {
+    if (this.destroyed) return;
+    e.preventDefault();
+    this.pointer.inside = true;
+    this._setPointerFromEvent(e);
+    this._updateCursorFromInput();
+    this._burstAtNormalized(this.pointer.nx, this.pointer.ny, 'right', 1.35);
+    this._pulseCursorDot();
+    this._status('右键冲击波', 'ok');
+  }
+
+  _onCanvasWheel(e) {
+    if (this.destroyed) return;
+    if (e.cancelable) e.preventDefault();
+    const now = performance.now();
+    if (now - this._wheelAt < 380) return;
+    this._wheelAt = now;
+    const ids = PARTICLE_EFFECTS.map((x) => x.id);
+    let idx = ids.indexOf(this.effectId);
+    if (idx < 0) idx = 0;
+    idx = (idx + (e.deltaY > 0 ? 1 : -1) + ids.length) % ids.length;
+    this.setEffect(ids[idx]);
   }
 
   _setPointerFromEvent(e) {
@@ -3040,14 +3938,24 @@ class ParticleLibrary {
   }
 
   _applyHands() {
+    const bothDown = this.hands[0].active && this.hands[1].active
+      && this.hands[0].down && this.hands[1].down
+      && !(this.hands[0].prevDown && this.hands[1].prevDown);
     for (let i = 0; i < 2; i++) {
       const h = this.hands[i];
-      if (h.active && h.down && !h.prevDown) {
+      if (h.active && h.down && !h.prevDown && !bothDown) {
         const wx = (h.x * 2 - 1) * this.aspect;
         const wy = 1 - h.y * 2;
         this._triggerBurstWorld(wx, wy, 'hand', 1);
       }
       h.prevDown = h.active ? h.down : false;
+    }
+    if (bothDown) {
+      // 双手同时捏合：在两手之间触发一次更大范围的“合击”爆发
+      const midX = ((this.hands[0].x + this.hands[1].x) / 2 * 2 - 1) * this.aspect;
+      const midY = 1 - ((this.hands[0].y + this.hands[1].y) / 2) * 2;
+      this._triggerBurstWorld(midX, midY, 'hand', 1.5);
+      this._status('双手合击', 'ok');
     }
     if (!this._secondaryHand()) this.hand2Smooth.strength = 0;
     this._updateCursorFromInput();
@@ -3244,6 +4152,7 @@ class ParticleLibrary {
         this._cursorKey = 'off';
         ring.classList.remove('is-on');
         ring.classList.remove('is-hand');
+        ring.classList.remove('is-down');
       }
     } else {
       const key = source + '|' + Math.round(nx * 1000) + '|' + Math.round(ny * 1000) + '|' + Math.round(rect.width) + '|' + Math.round(rect.height);
@@ -3253,6 +4162,7 @@ class ParticleLibrary {
         ring.classList.add('is-on');
         ring.classList.toggle('is-hand', source === 'hand');
       }
+      ring.classList.toggle('is-down', source === 'pointer' && !!this.pointer.down);
     }
     // 第二只手：副光环
     const ring2 = this.refs.cursor2;
@@ -3287,8 +4197,10 @@ class ParticleLibrary {
     }
     const tx = (nx * 2 - 1) * this.aspect;
     const ty = 1 - ny * 2;
+    const isPointer = !prim && p.inside;
     if (active) {
-      if (p.strength < 0.02) {
+      if (p.strength < 0.02 || isPointer) {
+        // 鼠标 / 触摸：粒子吸引子与光标同点、同帧更新，不再落后一截（解决鼠标与粒子/光环分离）
         p.x = tx;
         p.y = ty;
       } else {
@@ -3296,7 +4208,8 @@ class ParticleLibrary {
         p.x += (tx - p.x) * k;
         p.y += (ty - p.y) * k;
       }
-      p.strength += (1 - p.strength) * Math.min(1, rawDt * 9);
+      if (isPointer) p.strength = Math.max(p.strength, 0.96);
+      else p.strength += (1 - p.strength) * Math.min(1, rawDt * 9);
     } else {
       p.strength *= Math.exp(-rawDt * 7);
       if (p.strength < 0.002) p.strength = 0;
@@ -3368,6 +4281,26 @@ class ParticleLibrary {
     if (this.lastBurstSource === 'face') this._pulseFaceRing();
     else this._pulseCursorDot();
     return true;
+  }
+
+  // 按住拖动时沿轨迹撒出小爆发，拖动与粒子连成一体（约 90ms 一次、移动超过阈值才触发）
+  _updateDragBursts(now) {
+    const p = this.pointer;
+    if (!p.down || !p.inside) {
+      this._dragX = null;
+      return;
+    }
+    if (this._dragX == null) {
+      this._dragX = p.x;
+      this._dragY = p.y;
+      return;
+    }
+    if (now - this._dragBurstAt < 90) return;
+    if (Math.hypot(p.x - this._dragX, p.y - this._dragY) < 0.11) return;
+    this._dragBurstAt = now;
+    this._dragX = p.x;
+    this._dragY = p.y;
+    this._triggerBurstWorld(p.x, p.y, 'drag', 0.55);
   }
 
   _burstAtNormalized(nx, ny, source, power) {
@@ -3887,6 +4820,7 @@ class ParticleLibrary {
       this.time += dt;
       if (this.click.age < 90) this.click.age = Math.min(90, this.click.age + dt);
       this._updatePointer(rawDt);
+      this._updateDragBursts(now);
       FX[this.effectId].update(this.fx, dt, this.time, this.pointer, this.click, this.faceSmooth, this.hand2Smooth);
       this._uploadFrame();
       this._draw(dt);

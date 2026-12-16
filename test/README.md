@@ -58,8 +58,10 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   `voice` / `system` 协议 dry-run：不真的打开应用 / 锁屏 / 输入）
 - 响应 / 内存：`latency.mjs`（融合模式面部每 2 帧抽样、空气鼠标一步跟随残差、2× DPI 下叠加层
   DPR 1.5、窗口隐藏释放画布、Worker 两轮加载 / 停止后的堆增长；需要 `test/assets/fusion.y4m` 与 4173 服务）
-- 粒子库：`particles.mjs`（懒加载、6 种效果、密度 / 暂停、离开销毁、再次进入）、
-  `particles-capture.mjs`（手 / 脸互动：合成输入驱动 6 种效果爆发、最多两只手、面部光环 /
+- 粒子库：`particles.mjs`（懒加载、9 种效果、密度 / 暂停、离开销毁、再次进入）、
+  `particles-interactions.mjs`（鼠标跟手：隐藏原生指针、光环中心 / 粒子吸引子 / 事件坐标重合且同帧；
+  单击、双击大爆发、右键冲击波、按住拖动轨迹爆发、滚轮切换效果）、
+  `particles-capture.mjs`（手 / 脸互动：合成输入驱动 9 种效果爆发、最多两只手、面部光环 /
   张嘴 / 微笑；粒子页内“开启互动”按钮 → 假摄像头 fusion → 手脸计数 / 停止互动；需要
   `test/assets/fusion.y4m`）
 - 仓库：`no-emoji.mjs`

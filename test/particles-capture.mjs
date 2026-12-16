@@ -7,7 +7,7 @@ const Y4M = path.resolve('test/assets/fusion.y4m');
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // 粒子库的手势 / 面部互动：
-// 1) 合成手 / 脸输入 → 6 种效果都能被手捏合与张嘴触发爆发；
+// 1) 合成手 / 脸输入 → 9 种效果都能被手捏合与张嘴触发爆发；
 // 2) 粒子页内“开启互动”按钮 → 真实假摄像头 fusion → 互动状态 / 手脸计数 / 停止互动。
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true,
   args: ['--no-sandbox','--autoplay-policy=no-user-gesture-required','--use-angle=swiftshader','--enable-unsafe-swiftshader',
@@ -42,7 +42,7 @@ assert.equal(ui0.state, 'idle');
 assert.deepEqual(ui0.modes, ['hand', 'face', 'fusion']);
 assert.equal(ui0.stopHidden, true);
 assert.equal(ui0.screen, false);
-assert.deepEqual(ui0.effects, ['sakura', 'galaxy', 'aurora', 'fireworks', 'embers', 'bubbles']);
+assert.deepEqual(ui0.effects, ['sakura', 'galaxy', 'aurora', 'fireworks', 'embers', 'bubbles', 'snow', 'fireflies', 'confetti']);
 
 // 合成输入辅助：手用指尖坐标 / 捏合值；脸用鼻尖 + 张嘴 / 微笑
 await page.evaluate(() => {
@@ -162,7 +162,7 @@ assert.ok(faceBurst.burstCount > s.burstCount, '重新张嘴应再次触发面�
 await page.screenshot({ path: 'test/shots/108-particles-interaction.png' });
 s = faceBurst;
 
-// 2) 6 种效果都应同时响应手捏合与张嘴（逐个切换验证）
+// 2) 9 种效果都应同时响应手捏合与张嘴（逐个切换验证）
 const fx = await page.evaluate(() => window.__demo.particles.effects.map(e => e.id));
 for (const id of fx) {
   await page.evaluate((eid) => document.querySelector(`.mos-particles-chip[data-effect="${eid}"]`).click(), id);

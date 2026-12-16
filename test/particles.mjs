@@ -30,7 +30,7 @@ assert.equal(initial.canvas, false);
 assert.equal(initial.rootChildren, 0);
 assert.deepEqual(requests, [], '未进入粒子库不应请求粒子模块');
 
-// 2) 进入粒子库：动态 import、挂载 WebGL、6 种效果
+// 2) 进入粒子库：动态 import、挂载 WebGL、9 种效果
 await page.click('.page-dot[data-page="2"]');
 await page.waitForFunction('window.__demo.particles.loaded === true', { timeout: 20000 });
 await page.waitForFunction('window.__demo.particles.state && window.__demo.particles.state.fallback === false', { timeout: 20000 });
@@ -51,7 +51,7 @@ assert.equal(mounted.page, 2);
 assert.equal(mounted.particles.loaded, true);
 assert.equal(mounted.particles.state.effect, 'sakura');
 assert.equal(mounted.particles.state.fallback, false, 'WebGL 应正常初始化');
-assert.deepEqual(mounted.chips, ['sakura', 'galaxy', 'aurora', 'fireworks', 'embers', 'bubbles']);
+assert.deepEqual(mounted.chips, ['sakura', 'galaxy', 'aurora', 'fireworks', 'embers', 'bubbles', 'snow', 'fireflies', 'confetti']);
 assert.equal(mounted.canvas, true);
 assert.ok(mounted.canvases >= 2, 'Live2D 画布 + 粒子画布都应存在');
 assert.equal(mounted.title, '樱花');
@@ -59,14 +59,14 @@ assert.ok(requests.includes('particles.js') && requests.includes('particles.css'
 await page.screenshot({ path: 'test/shots/105-particles-sakura.png' });
 
 // 3) 逐个切换效果：每个效果都应在 headless WebGL 下正常渲染
-for (const id of ['galaxy', 'aurora', 'fireworks', 'embers', 'bubbles']) {
+for (const id of ['galaxy', 'aurora', 'fireworks', 'embers', 'bubbles', 'snow', 'fireflies', 'confetti']) {
   await page.evaluate((eid) => document.querySelector(`.mos-particles-chip[data-effect="${eid}"]`).click(), id);
   await page.waitForFunction((eid) => window.__demo.particles.state.effect === eid && window.__demo.particles.state.fallback === false, { timeout: 10000 }, id);
   await page.waitForFunction('window.__demo.particles.state.particleCount > 0', { timeout: 10000 });
   await sleep(350);
 }
 const afterEffects = await page.evaluate(() => ({ state: window.__demo.particles.state, title: document.querySelector('.mos-particles-title')?.textContent }));
-assert.equal(afterEffects.state.effect, 'bubbles');
+assert.equal(afterEffects.state.effect, 'confetti');
 assert.equal(afterEffects.state.fallback, false);
 assert.ok(afterEffects.state.particleCount > 0);
 await page.screenshot({ path: 'test/shots/106-particles-bubbles.png' });
