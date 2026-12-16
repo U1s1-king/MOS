@@ -107,7 +107,7 @@ assert.equal((await actions()).length, actionsBeforeOff);
 const offUi = await page.evaluate(() => ({
   preset: window.__demo.state.gesturePreset,
   active: document.querySelector('#gesturePresets button.active')?.dataset.preset,
-  saved: localStorage.getItem('mocap.gesturePreset2'),
+  saved: localStorage.getItem('mocap.gesturePreset3'),
 }));
 assert.equal(offUi.preset, 'off');
 assert.equal(offUi.active, 'off');

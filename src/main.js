@@ -87,11 +87,11 @@ const state = {
     const p = params.get('preset');
     if (GESTURE_PRESET_ORDER.includes(p)) return p;
     try {
-      // 新 key：旧的“标准”默认值不会覆盖新的空气鼠标默认逻辑
-      const saved = localStorage.getItem('mocap.gesturePreset2');
+      // 新 key：默认“指向 + 悬停单击”（应用内，不移动系统光标）；旧 key 不再沿用，避免旧默认“鼠标”粘住
+      const saved = localStorage.getItem('mocap.gesturePreset3');
       if (saved && saved !== 'off' && GESTURE_PRESET_ORDER.includes(saved)) return saved;
     } catch {}
-    return 'mouse';
+    return 'pointer';
   })(),
   headSwipe: params.get('head') === '1' ? true : (() => {
     try { return localStorage.getItem('mocap.headSwipe') === '1'; } catch { return false; }
@@ -104,6 +104,11 @@ const state = {
   // 全局指向环：屏幕级悬浮圆环（需本地桥 + Python 悬浮窗）；默认开启
   globalRing: params.get('ring') === '0' ? false : (() => {
     try { return localStorage.getItem('mocap.globalRing') !== '0'; } catch { return true; }
+  })(),
+  // 系统级指向（驱动系统鼠标 + 全局圆环，可跨程序）：默认关闭；指向预设默认走应用内光标 + 悬停单击
+  systemPointer: (() => {
+    if (params.get('systemPointer') === '1' || params.get('pointerGlobal') === '1' || params.get('overlay') === '1') return true;
+    try { return localStorage.getItem('mocap.systemPointer') === '1'; } catch { return false; }
   })(),
   cameraId: (() => {
     try { return localStorage.getItem('mocap.cameraId') || ''; } catch { return ''; }
@@ -372,6 +377,11 @@ function buildUI() {
     ringToggle.checked = state.globalRing;
     ringToggle.addEventListener('change', () => setGlobalRing(ringToggle.checked));
   }
+  const sysPointerToggle = $('systemPointerToggle');
+  if (sysPointerToggle) {
+    sysPointerToggle.checked = !!state.systemPointer;
+    sysPointerToggle.addEventListener('change', () => setSystemPointer(sysPointerToggle.checked));
+  }
   syncGlobalRingUI();
   video.classList.toggle('unmirrored', !state.mirror);
   // OBS 透明 / 本地桥 / VMC
@@ -453,14 +463,17 @@ function syncGesturePresetUI() {
   if (clickSel) clickSel.value = state.mouseClickGesture;
   const headToggle = $('headSwipeToggle');
   if (headToggle) headToggle.checked = state.headSwipe;
+  const sysPointerToggle = $('systemPointerToggle');
+  if (sysPointerToggle) sysPointerToggle.checked = !!state.systemPointer;
 }
 
 function setGesturePreset(id) {
   if (!GESTURE_PRESETS[id]) return;
   state.gesturePreset = id;
   try {
-    localStorage.setItem('mocap.gesturePreset2', id);
-    // 清理旧版本持久化的“标准”，避免老配置干扰新默认
+    localStorage.setItem('mocap.gesturePreset3', id);
+    // 清理旧版本持久化的预设（旧默认“鼠标” / “标准”），避免干扰新默认“指向”
+    localStorage.removeItem('mocap.gesturePreset2');
     localStorage.removeItem('mocap.gesturePreset');
   } catch {}
   fingerHist.clear();
@@ -477,8 +490,8 @@ function setGesturePreset(id) {
   resetSystemMouse();
   syncGesturePresetUI();
   setStatus(`预设手势：${GESTURE_PRESETS[id].title}`);
-  // 系统鼠标预设：提前拉起 PowerShell 鼠标助手，避免第一次移动时等启动
-  if (id === 'mouse' && bridge.connected) bridgeSendMouse({ action: 'warm' });
+  // 系统鼠标 / 系统级指向：提前拉起 PowerShell 鼠标助手，避免第一次移动时等启动
+  if ((id === 'mouse' || (id === 'pointer' && state.systemPointer)) && bridge.connected) bridgeSendMouse({ action: 'warm' });
   syncGlobalRingUI();
 }
 
@@ -2476,8 +2489,10 @@ function overlayWire() {
   return true;
 }
 
-// 「指向」预设是否走系统级：有本地桥 + 开启全局指向环；无桥 / 关闭时回退应用内双光标
+// 「指向」预设是否走系统级：必须显式开启“系统级指向”（默认关闭，应用内指向 + 悬停单击更跟手），
+// 并且有本地桥 + 全局指向环；否则一律走应用内双光标（不移动系统光标）。
 function pointerGlobalMode() {
+  if (!state.systemPointer) return false;
   if (!state.globalRing || !bridge.connected) return false;
   if (navigator.webdriver || params.get('bridgeDry') === '1') return overlayTesting() || params.get('pointerGlobal') === '1';
   return true;
@@ -2486,6 +2501,8 @@ function pointerGlobalMode() {
 function overlayShouldShow() {
   if (!overlayWire() || state.obs) return false;
   if (state.gesturePreset !== 'mouse' && state.gesturePreset !== 'pointer') return false;
+  // 应用内指向（默认）不显示系统悬浮圆环；只有系统级指向或空气鼠标才显示
+  if (state.gesturePreset === 'pointer' && !pointerGlobalMode()) return false;
   return !!state.tracking || overlayTesting();
 }
 
@@ -2545,12 +2562,41 @@ function overlayClick() {
 function syncGlobalRingUI() {
   const el = $('globalRingToggle');
   if (el) el.checked = !!state.globalRing;
+  const sysEl = $('systemPointerToggle');
+  if (sysEl) sysEl.checked = !!state.systemPointer;
   const hint = $('ringStatus');
-  if (hint) {
-    if (!state.globalRing) hint.textContent = '全局指向环已关闭：指向只在本应用内使用双光标';
-    else if (!bridge.connected) hint.textContent = '全局指向环需要本地桥 + Python 悬浮层；当前仅应用内指向可用';
-    else hint.textContent = '全局指向环已开启：鼠标 / 指向在整块屏幕跟随系统光标，页面隐藏 / 最小化后仍可见';
+  if (!hint) return;
+  if (state.gesturePreset === 'pointer') {
+    if (!state.systemPointer) hint.textContent = '当前为应用内指向（悬停 / 捏合单击，不移动系统光标，更跟手）；需要跨程序时开启“系统级指向”';
+    else if (!state.globalRing) hint.textContent = '系统级指向已开启，但全局指向环关闭：指向仍只在本应用内';
+    else if (!bridge.connected) hint.textContent = '系统级指向需要本地桥 + Python 悬浮层；当前回退为应用内指向';
+    else hint.textContent = '系统级指向已开启：食指尖驱动系统鼠标 + 全局圆环，页面隐藏 / 最小化后仍可点击其他程序';
+  } else if (state.gesturePreset === 'mouse') {
+    if (!state.globalRing) hint.textContent = '空气鼠标已开启；全局指向环关闭：仍会驱动系统鼠标，但不显示屏幕悬浮圆环';
+    else if (!bridge.connected) hint.textContent = '空气鼠标需要本地桥；当前桥未连接';
+    else hint.textContent = '空气鼠标 + 全局指向环已开启：系统鼠标在整块屏幕跟随，页面隐藏 / 最小化后仍可见';
+  } else {
+    hint.textContent = '当前预设不使用指向 / 鼠标；切到“指向”或“鼠标”后生效';
   }
+}
+
+function setSystemPointer(on) {
+  state.systemPointer = !!on;
+  try { localStorage.setItem('mocap.systemPointer', on ? '1' : '0'); } catch {}
+  resetPointerGlobalState();
+  pointerGlobal.active = false;
+  hidePointerInteraction();
+  overlayHide();
+  resetSystemMouse();
+  syncGlobalRingUI();
+  if (on && state.gesturePreset === 'pointer' && state.globalRing && bridge.connected) {
+    bridgeSendMouse({ action: 'warm' });
+  }
+  setStatus(on
+    ? (state.gesturePreset === 'pointer'
+      ? '系统级指向：开（系统鼠标 + 全局圆环；可跨程序）'
+      : '系统级指向已开启：切到“指向”预设后生效')
+    : '系统级指向：关（应用内指向 + 悬停单击，不移动系统光标）');
 }
 
 function setGlobalRing(on) {
@@ -2563,12 +2609,16 @@ function setGlobalRing(on) {
     overlayHide();
     resetSystemMouse();
   } else {
-    hidePointerInteraction();
-    if (state.gesturePreset === 'mouse' && bridge.connected) bridgeSendMouse({ action: 'warm' });
+    if (state.gesturePreset === 'mouse' || pointerGlobalMode()) hidePointerInteraction();
+    if ((state.gesturePreset === 'mouse' || (state.gesturePreset === 'pointer' && state.systemPointer)) && bridge.connected) {
+      bridgeSendMouse({ action: 'warm' });
+    }
   }
   syncGlobalRingUI();
   setStatus(on
-    ? '全局指向环：开（鼠标 / 指向时屏幕跟随，页面隐藏仍可见）'
+    ? (state.gesturePreset === 'pointer' && !state.systemPointer
+      ? '全局指向环已开启；当前“指向”仍为应用内模式（需同时开启“系统级指向”才会显示圆环）'
+      : '全局指向环：开（鼠标 / 系统级指向时屏幕跟随，页面隐藏仍可见）')
     : '全局指向环：关（指向仅应用内双光标）');
 }
 
@@ -3777,6 +3827,14 @@ window.__demo = {
       wire: overlayWire(),
       shouldShow: overlayShouldShow(),
       globalPointer: pointerGlobalMode(),
+      systemPointer: !!state.systemPointer,
+      pointerMode: state.gesturePreset === 'pointer' ? (pointerGlobalMode() ? 'system' : 'app') : 'none',
+      appCursors: pointerSlots.map((s) => ({
+        shown: !!s.shown,
+        hover: s.hover ? (s.hover.id || s.hover.dataset?.preset || s.hover.className || 'target') : null,
+        target: s.target ? (s.target.id || s.target.dataset?.preset || s.target.className || 'target') : null,
+        dwellArmed: !!s.dwellArmed,
+      })),
       state: {
         visible: ringOverlay.visible, sentVisible: ringOverlay.sentVisible,
         pressed: ringOverlay.pressed, hover: ringOverlay.hover, moving: ringOverlay.moving,
@@ -3791,6 +3849,7 @@ window.__demo = {
     };
   },
   setGlobalRing,
+  setSystemPointer,
   get workerTrack() { return trackPumpActive; },
   get live2d() { return { ready: !!live2dView, loaded: live2dLoaded, instance: live2dView }; },
   get particles() { return { loaded: !!particleLib, loading: !!particleLoadPromise, state: particleLib ? particleLib.state : null, effects: particleLib ? particleLib.effects : [] }; },

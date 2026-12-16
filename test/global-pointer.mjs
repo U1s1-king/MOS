@@ -22,8 +22,13 @@ const mode = await page.evaluate(() => ({
   overlay: window.__demo.overlay,
   preset: window.__demo.state.gesturePreset,
   ringToggle: document.getElementById('globalRingToggle')?.checked,
+  systemPointer: window.__demo.state.systemPointer,
+  systemPointerToggle: document.getElementById('systemPointerToggle')?.checked,
 }));
 assert.equal(mode.preset, 'pointer');
+assert.equal(mode.systemPointer, true);
+assert.equal(mode.systemPointerToggle, true);
+assert.equal(mode.overlay.pointerMode, 'system');
 assert.equal(mode.overlay.enabled, true);
 assert.equal(mode.overlay.wire, true);
 assert.equal(mode.overlay.globalPointer, true);

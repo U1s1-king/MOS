@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="theme-color" content="#f6eef2" />
 <title>MOS · Motion Studio</title>
-<meta name="description" content="MOS 是一个本地运行的动态捕捉工作台：摄像头手势 / 面部捕捉、空气鼠标、Live2D 与支持手势 / 面部互动的粒子库。" />
+<meta name="description" content="MOS 是一个本地运行的动态捕捉工作台：摄像头手势 / 面部捕捉、应用内指向 + 悬停单击、空气鼠标、Live2D 与支持手势 / 面部互动的粒子库。" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23d95b86'/%3E%3Cpath d='M8 22V10l5 6 5-6v12' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='11' r='2' fill='%23ffd7e5'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./styles.css" />
 <link rel="stylesheet" href="./src/accessibility.css" />
@@ -49,7 +49,7 @@
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
       </button>
       <div class="window-controls" id="windowControls" hidden>
-        <button class="win-btn" id="winMin" type="button" title="最小化（后台仍可用空气鼠标控制前台程序）" aria-label="最小化">
+        <button class="win-btn" id="winMin" type="button" title="最小化（后台仍可用空气鼠标 / 系统级指向控制前台程序）" aria-label="最小化">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 12h12"/></svg>
         </button>
         <button class="win-btn" id="winMax" type="button" title="最大化" aria-label="最大化">
@@ -67,7 +67,7 @@
       <div class="page-copy">
         <div class="eyebrow">MOTION STUDIO · LOCAL FIRST</div>
         <h1>MOS</h1>
-<p>MOS 是一个本地运行的动态捕捉工作台：用摄像头捕捉手和脸，默认作为空气鼠标控制整台电脑，也可以驱动 Live2D 模型；粒子库是按需加载、离开即释放的独立玩法页，支持鼠标 / 触摸，也可以开启手势与面部互动。所有推理都在本机完成，摄像头画面不会上传。</p>
+      <p>MOS 是一个本地运行的动态捕捉工作台：用摄像头捕捉手和脸，默认用“指向 + 悬停单击”在本应用内点按（不移动系统光标，更跟手），也可以切到空气鼠标控制整台电脑，或驱动 Live2D 模型；粒子库是按需加载、离开即释放的独立玩法页，支持鼠标 / 触摸，也可以开启手势与面部互动。所有推理都在本机完成，摄像头画面不会上传。</p>
       </div>
       <div class="metric-grid">
         <div class="metric-card">
@@ -92,11 +92,11 @@
         </div>
       </div>
       <div class="tips-row">
-        <span class="tip-chip">默认：食指移动鼠标 · 捏合单击 / 拖动</span>
-        <span class="tip-chip">双击：快速捏合两次</span>
-        <span class="tip-chip">双手：都能指向 / 接管鼠标</span>
-        <span class="tip-chip">指向=本应用内 · 鼠标=整台电脑</span>
-        <span class="tip-chip">最小化 / 被遮挡：空气鼠标继续控制前台</span>
+        <span class="tip-chip">默认：食指指向 · 悬停 0.8 秒 / 捏合单击</span>
+        <span class="tip-chip">双击 / 拖动：切到“鼠标”预设</span>
+        <span class="tip-chip">双手：两个应用内光标，各指各的</span>
+        <span class="tip-chip">指向=本应用内 · 鼠标=整台电脑（需本地桥）</span>
+        <span class="tip-chip">跨程序：开“系统级指向”或切“鼠标”</span>
         <span class="tip-chip">Live2D：面部驱动，独立按需加载</span>
 <span class="tip-chip">粒子库：支持手势 / 面部互动，离开即释放</span>
         <span class="tip-chip">滑动翻页：切到标准 / 左右手 / 仅翻页</span>
@@ -166,17 +166,17 @@
       </div>
       <div class="segmented three" id="modeSwitch"></div>
       <p class="mode-tip" id="modeHint">在右侧选择捕捉模式，只加载所选服务</p>
-      <p class="mode-tip">模式决定加载哪些检测服务；底部“功能页”决定展示与使用哪些功能。切换模式会卸载旧 Worker；空气鼠标需要手势模式，Live2D 需要面部或手势+面部。</p>
+      <p class="mode-tip">模式决定加载哪些检测服务；底部“功能页”决定展示与使用哪些功能。切换模式会卸载旧 Worker；指向 / 系统级指向 / 空气鼠标需要手势模式，Live2D 需要面部或手势+面部。</p>
       <button class="btn ghost stop-btn" id="stopCapture" type="button">停止捕捉</button>
     </section>
 
     <section class="block">
       <div class="block-head">
         <span>预设手势</span>
-        <span class="hint" id="gesturePresetHint">空气鼠标</span>
+        <span class="hint" id="gesturePresetHint">指向（应用内 + 悬停单击）</span>
       </div>
       <div class="segmented six" id="gesturePresets"></div>
-      <p class="mode-tip" id="gestureLegend">默认空气鼠标：食指尖驱动系统鼠标（映射到主屏幕），左右手都能指向并接管；捏合=单击、捏住移动=拖动、快速两次=双击；窗口最小化 / 被遮挡时仍可控制前台；需要本地桥；滑动与头部翻页暂停。</p>
+      <p class="mode-tip" id="gestureLegend">默认指向：食指尖显示应用内光标（最多两只手），指向按钮悬停高亮，停留约 0.8 秒或捏合点击；不移动系统光标、不经过本地桥，所以更跟手。需要跨程序 / 最小化后继续指向时，再打开右侧“系统级指向”（本地桥 + 悬浮圆环）。</p>
       <div class="click-gesture-row">
         <span>系统鼠标左键手势</span>
         <select id="mouseClickGesture" aria-label="系统鼠标左键手势">
@@ -195,9 +195,10 @@
       <div class="toggles">
         <label class="toggle"><input type="checkbox" id="skeletonToggle" checked /><i></i><span>关键点叠加</span></label>
         <label class="toggle"><input type="checkbox" id="mirrorToggle" checked /><i></i><span>镜像画面</span></label>
-        <label class="toggle"><input type="checkbox" id="globalRingToggle" checked /><i></i><span>全局指向环（屏幕悬浮，页面隐藏也可见）</span></label>
+        <label class="toggle"><input type="checkbox" id="systemPointerToggle" /><i></i><span>系统级指向（本地桥 + 系统鼠标，可跨程序 / 最小化后仍可点击；默认关闭）</span></label>
+        <label class="toggle"><input type="checkbox" id="globalRingToggle" checked /><i></i><span>全局指向环（系统级指向 / 空气鼠标时显示）</span></label>
       </div>
-      <p class="mode-tip" id="ringStatus">全局指向环需要本地桥与 Python 悬浮层</p>
+      <p class="mode-tip" id="ringStatus">当前为应用内指向（悬停 / 捏合单击，不移动系统光标，更跟手）；需要跨程序时开启“系统级指向”</p>
     </section>
 
     <section class="block">
@@ -262,13 +263,13 @@
     <div class="onboard-card">
       <div class="eyebrow">MOS · MEDIAPIPE · WEBGL · LOCAL FIRST</div>
       <h1>让身体<br />成为控制器</h1>
-    <p class="lead">MOS 默认是空气鼠标（控制整台电脑）：食指移动系统鼠标，捏合单击 / 按住拖动 / 双击；左右手都能指向并接管，窗口最小化 / 被遮挡时仍可控制前台。也可以进入 Live2D 让表情和头部驱动模型，或打开粒子库玩内置粒子效果（独立页面，离开即释放；支持鼠标 / 触摸，也可以开启手势与面部互动）。底部导航在控制台 / Live2D / 粒子库之间切换；右侧选择摄像头、捕捉模式和预设。“指向”在有本地桥时是系统级指向：系统光标 + 屏幕悬浮圆环，捏合点击、应用内悬停 / 停留 0.8 秒点击，页面隐藏后仍可控制其他程序；没有本地桥时回退为应用内双光标。只显示关键点，不显示摄像头画面；没有摄像头也可以使用 Live2D 与粒子库。</p>
+    <p class="lead">MOS 默认是“指向 + 悬停单击”：食指尖显示应用内光标，指向按钮悬停高亮，停留约 0.8 秒或捏合点击，不移动系统光标，所以更跟手。需要控制整台电脑时，可以切到“鼠标”空气鼠标（食指驱动系统鼠标，捏合单击 / 拖动 / 双击），或在“指向”里打开“系统级指向”（本地桥 + 屏幕悬浮圆环，页面隐藏 / 最小化后仍可控制其他程序）。也可以进入 Live2D 让表情和头部驱动模型，或打开粒子库玩内置粒子效果（独立页面，离开即释放；支持鼠标 / 触摸，也可以开启手势与面部互动）。底部导航在控制台 / Live2D / 粒子库之间切换；右侧选择摄像头、捕捉模式和预设。只显示关键点，不显示摄像头画面；没有摄像头也可以使用 Live2D 与粒子库。</p>
       <ul class="features">
         <li><span>01</span>无边框桌面窗口：底部选页，右侧选摄像头、模式与预设</li>
-        <li><span>02</span>手势+面部同时捕捉：空气鼠标、Live2D 表情可同时进行</li>
-        <li><span>03</span>默认空气鼠标（左右手都能接管）；“指向”有本地桥时为系统级圆环指向；头部默认只驱动模型</li>
+        <li><span>02</span>手势+面部同时捕捉：指向 / 空气鼠标、Live2D 表情可同时进行</li>
+        <li><span>03</span>默认应用内“指向 + 悬停单击”（不移动系统光标）；需要跨程序时开“系统级指向”或切“鼠标”；头部默认只驱动模型</li>
         <li><span>04</span>Live2D 与粒子库按需加载；粒子库支持手势 / 面部互动，离开页面即停止并释放资源</li>
-        <li><span>05</span>无障碍沟通：手语 / 口型自定义词库、语音转写与翻译、语音操控电脑（顶栏“无障碍”按钮）</li>
+        <li><span>05</span>无障碍沟通：内置手语 / 口型基础词库 + 自定义词库、语音转写与翻译、语音操控电脑（顶栏“无障碍”按钮）</li>
       </ul>
       <div class="onboard-camera">
         <div class="onboard-camera-head"><span>选择摄像头</span><span id="onboardCameraStatus">未授权</span></div>

@@ -13,8 +13,8 @@ const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('INFO:')) errors.push(m.text()); });
 
-// 默认空气鼠标；bridgeDry 只记录鼠标消息，不真实移动系统鼠标
-await page.goto(BASE + '/?autostart=1&mode=hand&bridgeDry=1', { waitUntil: 'domcontentloaded' });
+// 空气鼠标预设（显式选择；默认预设已改为应用内指向）；bridgeDry 只记录鼠标消息，不真实移动系统鼠标
+await page.goto(BASE + '/?autostart=1&mode=hand&bridgeDry=1&preset=mouse', { waitUntil: 'domcontentloaded' });
 await page.waitForFunction('window.__ready === true');
 await page.waitForFunction('window.__demo.worker.ready === true', { timeout: 60000 });
 await page.waitForFunction('window.__demo.detect.trackActive === true', { timeout: 20000 });
