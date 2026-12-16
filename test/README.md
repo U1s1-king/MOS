@@ -35,9 +35,10 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
 
 - UI / 交互：`app.mjs`、`sidebar.mjs`、`control.mjs`、`gesture-presets.mjs`、
   `interaction-defaults.mjs`、`click-quality.mjs`、`two-hand.mjs`、`background-mouse.mjs`、
-  `pointer.mjs`、`mouse-os.mjs`、`media-preset.mjs`
+  `pointer.mjs`、`mouse-os.mjs`、`media-preset.mjs`、`wake-gesture.mjs`
   （默认预设为双手应用内指向；`interaction-defaults` 覆盖双手双光标、悬停 / 捏合、边缘扩展、
-  “系统”/“鼠标”切换与旧预设迁移；`pointer` 覆盖右侧边缘按钮可达；`media-preset` 覆盖影音手势 → 媒体 / 音量 dry-run 与按住不连发）
+  “系统”/“鼠标”切换与旧预设迁移；`pointer` 覆盖右侧边缘按钮可达；`media-preset` 覆盖影音手势 → 媒体 / 音量 dry-run 与按住不连发；
+  `wake-gesture` 覆盖张掌 + 食指下指的纯函数与浏览器端切换 / 驻留 / 防重复 / 错误姿态 / 开关持久化）
 - 摄像头 / 模型：`camera-select.mjs`、`camera-pages.mjs`、`real-swipe.mjs`、`features.mjs`、
   `multiface.mjs`
 - Live2D：`live2d.mjs`、`live2d-follow.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
@@ -46,7 +47,9 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   `test/assets/live2d/{haru,shizuku}`，私有模型不在测试中引用）
 - 输出 / 服务：`output.mjs`、`cache.mjs`、`bridge-auto.mjs`、`bridge-gestures.mjs`
 - 全局指向 / 悬浮圆环：`global-pointer.mjs`（`preset=system` + `overlay=1` + `bridgeDry=1` 驱动系统指向状态机，
-  不移动真实光标、不弹悬浮窗；真实悬浮窗由 `scripts/pointer_overlay.py` 与 bridge 单独验证）
+  不移动真实光标、不弹悬浮窗；真实悬浮窗由 `scripts/pointer_overlay.py` 与 bridge 单独验证）、
+  `system-dwell.mjs`（系统指针第一帧残差、圆环中心 = 食指尖、中心 1:1 / 边缘加速、页面隐藏时任意软件
+  悬停 1.6 秒自动 click / 进度弧 / 不连点 / 移动重计时 / 应用内 0.8 秒不叠加）
 - 手机无线摄像头：`remote-camera.mjs`（服务 / HTTPS / 二维码 / 信令 / WebRTC / 前后摄 / 断线 /
   超时 / 降级，需 4173 + 4174 服务与假摄像头 `hand2.y4m`）、`remote-ui.mjs`（真实 UI 流程：
   选择 → 配对弹窗 → 多网卡切换 → 手机页 → 开始捕捉 → 手机断开 → 取消）、`remote-mdns.mjs`
@@ -58,6 +61,8 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   `voice` / `system` 协议 dry-run：不真的打开应用 / 锁屏 / 输入）
 - 响应 / 内存：`latency.mjs`（融合模式面部每 2 帧抽样、空气鼠标一步跟随残差、2× DPI 下叠加层
   DPR 1.5、窗口隐藏释放画布、Worker 两轮加载 / 停止后的堆增长；需要 `test/assets/fusion.y4m` 与 4173 服务）
+  、`media-latency.mjs`（仅 Windows：旧路径每次 spawn `system.ps1` 对比常驻鼠标助手 ping 热路径；
+  验证 `warm` 后 PowerShell / Python 圆环进程存在并占内存，`release` / `shutdown` 后退出且无残留；需要 8765 bridge）
 - 粒子库：`particles.mjs`（懒加载、9 种效果、密度 / 暂停、离开销毁、再次进入）、
   `particles-interactions.mjs`（鼠标跟手：隐藏原生指针、光环中心 / 粒子吸引子 / 事件坐标重合且同帧；
   单击、双击大爆发、右键冲击波、按住拖动轨迹爆发、滚轮切换效果）、

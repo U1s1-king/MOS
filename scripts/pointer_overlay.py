@@ -179,6 +179,8 @@ class Overlay:
         self.moving = False
         self.style = 'pointer'
         self.click_seq = 0
+        self.dwell = 0.0          # 0..1 sys-level hover-to-click progress
+        self.force_frame = False
         self.ripples = []          # [{'t0': float}]
         self.trail = []            # [(x, y, t)] screen coords
         self.last_msg = time.perf_counter()
@@ -236,7 +238,11 @@ class Overlay:
     def _hide(self):
         if self.hwnd and self.visible:
             user32.ShowWindow(self.hwnd, SW_HIDE)
-        self.visible = False
+            self.visible = False
+        self.dwell = 0.0
+        self.trail = []
+        self.ripples = []
+        self.force_frame = False
 
     # ---------- UDP state ----------
     def _bind_socket(self):
@@ -269,16 +275,26 @@ class Overlay:
             if msg.get('visible') is True:
                 if not self.visible:
                     log('show msg', msg)
+                was_visible = self.visible
+                was_pressed = self.pressed
+                was_hover = self.hover
+                was_style = self.style
                 self.visible = True
                 self.last_state = now
                 self.pressed = bool(msg.get('pressed'))
                 self.hover = bool(msg.get('hover'))
                 self.moving = bool(msg.get('moving'))
                 self.style = msg.get('style') or self.style
+                dwell = msg.get('dwell')
+                if isinstance(dwell, (int, float)):
+                    self.dwell = clamp(float(dwell), 0.0, 1.0)
+                if (not was_visible) or was_pressed != self.pressed or was_hover != self.hover or was_style != self.style:
+                    self.force_frame = True
                 seq = msg.get('clickSeq')
                 if isinstance(seq, (int, float)) and seq != self.click_seq:
                     self.click_seq = int(seq)
                     self.ripples.append({'t0': now})
+                    self.force_frame = True
                     if len(self.ripples) > 6:
                         self.ripples = self.ripples[-6:]
 
@@ -376,6 +392,12 @@ class Overlay:
                 d.arc((cx2 - rr, cy2 - rr, cx2 + rr, cy2 + rr), start=start + off, end=start + off + 82,
                       fill=(255, 238, 194, int(alpha * self.hover_anim)), width=max(2, int(2.4 * SS)))
 
+        # dwell progress arc: 指向任意软件时，稳定悬停约 1.6 秒自动点击的进度
+        if self.dwell > 0.012:
+            rr = r + 2 * SS
+            d.arc((cx2 - rr, cy2 - rr, cx2 + rr, cy2 + rr), start=-90,
+                  end=-90 + 360.0 * self.dwell, fill=(255, 246, 210, 245), width=max(2, int(3.4 * SS)))
+
         # center dot / pointer cross
         if pointer:
             d.ellipse((cx2 - 2.6 * SS, cy2 - 2.6 * SS, cx2 + 2.6 * SS, cy2 + 2.6 * SS), fill=(255, 244, 249, 230))
@@ -442,8 +464,10 @@ class Overlay:
             if self.visible:
                 try:
                     self._update_cursor(now)
-                    if now >= next_frame:
-                        next_frame = now + 1.0 / 30.0
+                    fast = self.force_frame or self.pressed or self.hover or self.dwell > 0.01 or self.move_energy > 0.02
+                    if fast or now >= next_frame:
+                        next_frame = now + (1.0 / 60.0 if fast else 1.0 / 30.0)
+                        self.force_frame = False
                         self._present(now)
                 except Exception as exc:
                     log('frame error', repr(exc))

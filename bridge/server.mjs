@@ -88,6 +88,47 @@ function sendKeys(keys) {
 // ---------- 系统鼠标（Windows）：持久 PowerShell 助手，避免每次移动都启动进程 ----------
 let mouseProc = null;
 let mouseDownHeld = false;
+let mouseReqSeq = 0;
+let mouseLastUsedAt = 0;
+let mouseIdleTimer = 0;
+const mousePending = new Map();
+const MOUSE_IDLE_MS = 180000;
+
+function failMousePending() {
+  for (const p of mousePending.values()) {
+    clearTimeout(p.timer);
+    p.resolve(false);
+  }
+  mousePending.clear();
+}
+
+function stopMouseProc(reason = 'stop') {
+  const proc = mouseProc;
+  mouseProc = null;
+  if (mouseIdleTimer) {
+    clearTimeout(mouseIdleTimer);
+    mouseIdleTimer = 0;
+  }
+  failMousePending();
+  if (proc && proc.exitCode == null) {
+    try { proc.stdin.write('quit\n'); } catch {}
+    try {
+      const timer = setTimeout(() => {
+        try { if (proc.exitCode == null) proc.kill(); } catch {}
+      }, 180);
+      if (timer.unref) timer.unref();
+    } catch {}
+  }
+  if (reason && reason !== 'idle') console.log(`[bridge] 鼠标助手已释放（${reason}）`);
+}
+
+function scheduleMouseIdle() {
+  if (mouseIdleTimer) clearTimeout(mouseIdleTimer);
+  mouseIdleTimer = setTimeout(() => {
+    if (Date.now() - mouseLastUsedAt >= MOUSE_IDLE_MS) stopMouseProc('idle');
+  }, MOUSE_IDLE_MS + 1000);
+  if (mouseIdleTimer.unref) mouseIdleTimer.unref();
+}
 
 function ensureMouseProc() {
   if (!isWin) return null;
@@ -96,16 +137,43 @@ function ensureMouseProc() {
     mouseProc = spawn('powershell.exe', [
       '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
       '-File', path.join(__dirname, 'mouse.ps1'),
-    ], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    ], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const proc = mouseProc;
+    let buf = '';
+    if (proc.stdout) {
+      proc.stdout.setEncoding('utf8');
+      proc.stdout.on('data', (chunk) => {
+        buf += chunk;
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          const m = /^(ok|err)\s+(\d+)$/.exec(line);
+          if (!m) continue;
+          const id = Number(m[2]);
+          const p = mousePending.get(id);
+          if (p) {
+            clearTimeout(p.timer);
+            mousePending.delete(id);
+            p.resolve(m[1] === 'ok');
+          }
+        }
+        if (buf.length > 4096) buf = buf.slice(-1024);
+      });
+    }
     mouseProc.on('error', (err) => {
       console.warn('[bridge] 鼠标助手启动失败：', err.message);
-      mouseProc = null;
+      if (mouseProc === proc) mouseProc = null;
+      failMousePending();
     });
     mouseProc.on('exit', (code) => {
-      if (code) console.warn('[bridge] 鼠标助手退出：', code);
-      mouseProc = null;
+      if (code && mouseProc === proc) console.warn('[bridge] 鼠标助手退出：', code);
+      if (mouseProc === proc) mouseProc = null;
+      failMousePending();
     });
     if (mouseProc.stdin) mouseProc.stdin.on('error', () => {});
+    mouseLastUsedAt = Date.now();
+    scheduleMouseIdle();
     console.log('[bridge] 鼠标助手已启动（PowerShell / SetCursorPos）');
   } catch (err) {
     console.warn('[bridge] 鼠标助手启动异常：', err.message);
@@ -117,12 +185,36 @@ function ensureMouseProc() {
 function sendMouseCommand(command) {
   const proc = ensureMouseProc();
   if (!proc || !proc.stdin || !proc.stdin.writable) return false;
+  mouseLastUsedAt = Date.now();
   try {
     proc.stdin.write(command + '\n');
     return true;
   } catch {
     return false;
   }
+}
+
+// 带确认的助手命令：用于媒体 / 音量键（执行后回 ok <id>）与 ping 延迟基准
+function sendMouseCommandAck(command, timeoutMs = 1600) {
+  const proc = ensureMouseProc();
+  if (!proc || !proc.stdin || !proc.stdin.writable) return Promise.resolve(false);
+  const id = ++mouseReqSeq;
+  mouseLastUsedAt = Date.now();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      mousePending.delete(id);
+      resolve(false);
+    }, timeoutMs);
+    if (timer.unref) timer.unref();
+    mousePending.set(id, { resolve, timer });
+    try {
+      proc.stdin.write(`${command} ${id}\n`);
+    } catch {
+      clearTimeout(timer);
+      mousePending.delete(id);
+      resolve(false);
+    }
+  });
 }
 
 // ---------- 全局指向环（屏幕悬浮层）：转发页面状态给 scripts/pointer_overlay.py ----------
@@ -169,6 +261,14 @@ function ensureOverlayProc() {
 
 function forwardOverlay(msg) {
   if (!msg || msg.type !== 'overlay' || msg.dryRun || !isWin) return;
+  if (msg.action === 'shutdown') {
+    stopOverlay();
+    return;
+  }
+  if (msg.action === 'warm') {
+    ensureOverlayProc();
+    return;
+  }
   try {
     if (msg.visible === true || msg.action === 'state') ensureOverlayProc();
     overlayUdp.send(JSON.stringify(msg), overlayPort, '127.0.0.1', () => {});
@@ -476,6 +576,27 @@ function runSystemAction(ws, msg) {
     sendAck(ws, plan.ackAction, { ok: false, dryRun: false, detail: 'system actions require Windows' });
     return;
   }
+  // 媒体 / 音量：走常驻 PowerShell 鼠标助手（同进程内发媒体键并回 ok），
+  // 不再为每次动作启动一个 powershell.exe（原先每次约 0.4-0.8 秒启动延迟）。
+  if (plan.action === 'media' || plan.action === 'volume') {
+    const cmd = plan.action === 'media'
+      ? `media ${String(msg.command || '').trim().toLowerCase()}`
+      : `volume ${String(msg.direction || '').trim().toLowerCase()}`;
+    sendMouseCommandAck(cmd, 2200).then((ok) => {
+      if (ok) {
+        sendAck(ws, plan.ackAction, { ok: true, dryRun: false, detail: plan.detail + ' (fast helper)' });
+        console.log(`[bridge] system ${plan.action} ok :: ${plan.detail} (fast helper)`);
+      } else {
+        console.warn(`[bridge] system ${plan.action} helper failed; falling back to system.ps1`);
+        spawnSystemAction(ws, plan);
+      }
+    });
+    return;
+  }
+  spawnSystemAction(ws, plan);
+}
+
+function spawnSystemAction(ws, plan) {
   let proc;
   try {
     proc = spawn('powershell.exe', [
@@ -643,7 +764,19 @@ wss.on('connection', (ws, req) => {
     } else if (msg.type === 'mouse') {
       const dryRun = !!msg.dryRun;
       let ok = true;
-      if (!dryRun) {
+      if (msg.action === 'release') {
+        if (!dryRun) stopMouseProc('client release');
+        ok = true;
+      } else if (msg.action === 'ping') {
+        if (dryRun) {
+          try { ws.send(JSON.stringify({ type: 'ack', action: 'mouse-ping', dryRun: true, ok: true })); } catch {}
+          return;
+        }
+        sendMouseCommandAck('ping', 1800).then((ackOk) => {
+          try { ws.send(JSON.stringify({ type: 'ack', action: 'mouse-ping', dryRun: false, ok: ackOk })); } catch {}
+        });
+        return;
+      } else if (!dryRun) {
         if (msg.action === 'warm') {
           ok = !!ensureMouseProc();
         } else if (msg.action === 'move') {
@@ -669,7 +802,8 @@ wss.on('connection', (ws, req) => {
           : msg.action === 'warm' ? 'mouse-warm'
             : msg.action === 'down' ? 'mouse-down'
               : msg.action === 'up' ? 'mouse-up'
-                : 'mouse-unknown';
+                : msg.action === 'release' ? 'mouse-release'
+                  : 'mouse-unknown';
       try { ws.send(JSON.stringify({ type: 'ack', action: ackAction, dryRun, ok })); } catch {}
     } else if (msg.type === 'osc') {
       sendOsc([msg.message]);
@@ -716,21 +850,37 @@ wss.on('connection', (ws, req) => {
       runSystemAction(ws, msg);
     } else if (msg.type === 'ping') {
       ws.send(JSON.stringify({ type: 'pong' }));
+    } else if (msg.type === 'status') {
+      // 调试 / 内存与延迟基准：当前常驻助手状态与 bridge 自身内存
+      let rss = 0;
+      try { rss = process.memoryUsage().rss; } catch {}
+      ws.send(JSON.stringify({
+        type: 'status',
+        ok: true,
+        mouseRunning: !!(mouseProc && mouseProc.exitCode == null),
+        overlayRunning: !!(overlayProc && overlayProc.exitCode == null),
+        clients: clients.size,
+        rss,
+      }));
     }
   });
   ws.on('error', () => {});
   ws.on('close', () => {
     clients.delete(ws);
     console.log('[bridge] client disconnected');
-    hideOverlay();
-    // 最后一个页面断开时停掉语音 sidecar；用队列保证排在尚未完成的 start 之后
+    // 最后一个页面断开时停掉悬浮圆环 / 鼠标助手 / 语音 sidecar，释放常驻进程内存；
+    // 语音用队列保证排在尚未完成的 start 之后。
     if (clients.size === 0) {
+      stopOverlay();
+      stopMouseProc('last client disconnected');
       enqueueVoice(async () => {
         if (clients.size === 0 && voiceChild) {
           console.log('[bridge] last client disconnected; stopping voice sidecar');
           await voiceStopChild('client-closed');
         }
       });
+    } else {
+      hideOverlay();
     }
   });
 });

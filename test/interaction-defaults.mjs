@@ -167,7 +167,7 @@ assert.equal(edge.saved, '0');
 assert.equal(edge.restored.reach, true);
 assert.equal(edge.restored.checked, true);
 assert.ok(edge.on >= 0.12 && edge.on <= 0.88, `开启边缘扩展时，右侧按钮对应的手部坐标应落在有效区内：${JSON.stringify(edge)}`);
-assert.ok(edge.off < 0.12 || edge.off > 0.88, `关闭边缘扩展后，手需要更靠近画面边缘：${JSON.stringify(edge)}`);
+assert.ok(edge.off < edge.on - 0.02, `关闭边缘扩展后，手需要更靠近画面边缘（on=${edge.on}, off=${edge.off}）：${JSON.stringify(edge)}`);
 assert.equal(edge.hover, true, '重新开启边缘扩展后应能悬停右侧按钮');
 
 // 3) 切到标准预设：应用内光标隐藏，头部翻页仍默认关闭

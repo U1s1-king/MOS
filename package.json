@@ -43,7 +43,7 @@
     "test:click-quality": "node test/click-quality.mjs",
     "test:two-hand": "node test/two-hand.mjs",
     "test:particles": "node test/particles.mjs",
-    "test:all": "node test/no-emoji.mjs && node test/app.mjs && node test/sidebar.mjs && node test/control.mjs && node test/gesture-presets.mjs && node test/interaction-defaults.mjs && node test/media-preset.mjs && node test/click-quality.mjs && node test/two-hand.mjs && node test/background-mouse.mjs && node test/pointer.mjs && node test/global-pointer.mjs && node test/mouse-os.mjs && node test/real-swipe.mjs && node test/camera-select.mjs && node test/particles.mjs && node test/particles-capture.mjs && node test/particles-interactions.mjs && node test/features.mjs && node test/camera-pages.mjs && node test/multiface.mjs && node test/live2d.mjs && node test/live2d-follow.mjs && node test/auto-map.mjs && node test/mic.mjs && node test/perf.mjs && node test/output.mjs && node test/cache.mjs && node test/bridge-auto.mjs && node test/bridge-gestures.mjs && node test/remote-mdns.mjs && node test/remote-camera.mjs && node test/remote-ui.mjs && node test/latency.mjs && node test/accessibility.mjs && node test/voice-actions.mjs && node test/voice-sidecar.mjs",
+    "test:all": "node test/no-emoji.mjs && node test/app.mjs && node test/sidebar.mjs && node test/control.mjs && node test/gesture-presets.mjs && node test/interaction-defaults.mjs && node test/wake-gesture.mjs && node test/media-preset.mjs && node test/click-quality.mjs && node test/two-hand.mjs && node test/background-mouse.mjs && node test/pointer.mjs && node test/global-pointer.mjs && node test/system-dwell.mjs && node test/mouse-os.mjs && node test/real-swipe.mjs && node test/camera-select.mjs && node test/particles.mjs && node test/particles-capture.mjs && node test/particles-interactions.mjs && node test/features.mjs && node test/camera-pages.mjs && node test/multiface.mjs && node test/live2d.mjs && node test/live2d-follow.mjs && node test/auto-map.mjs && node test/mic.mjs && node test/perf.mjs && node test/output.mjs && node test/cache.mjs && node test/bridge-auto.mjs && node test/bridge-gestures.mjs && node test/remote-mdns.mjs && node test/remote-camera.mjs && node test/remote-ui.mjs && node test/latency.mjs && node test/accessibility.mjs && node test/voice-actions.mjs && node test/media-latency.mjs && node test/voice-sidecar.mjs",
     "test:overlay": "node test/global-pointer.mjs",
     "test:remote": "node test/remote-camera.mjs && node test/remote-ui.mjs",
     "test:remote-ui": "node test/remote-ui.mjs",
@@ -53,7 +53,10 @@
     "test:latency": "node test/latency.mjs",
     "test:media": "node test/media-preset.mjs",
     "test:remote-mdns": "node test/remote-mdns.mjs",
-    "test:particles-interactions": "node test/particles-interactions.mjs"
+    "test:particles-interactions": "node test/particles-interactions.mjs",
+    "test:wake": "node test/wake-gesture.mjs",
+    "test:system-dwell": "node test/system-dwell.mjs",
+    "test:media-latency": "node test/media-latency.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

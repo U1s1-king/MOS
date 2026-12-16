@@ -1176,6 +1176,18 @@ body.sidebar-collapsed { --sidebar-w: 88px; }
 }
 .pointer-cursor.visible { opacity: 1; }
 .pointer-cursor.hover { border-color: #e06a8f; background: rgba(255, 158, 191, 0.25); }
+.pointer-cursor::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: #e06a8f;
+  box-shadow: 0 0 8px 2px rgba(224, 106, 143, 0.55);
+}
 .pointer-cursor::after {
   content: '';
   position: absolute;

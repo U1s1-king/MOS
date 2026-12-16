@@ -4,6 +4,7 @@ import { PAGES, LIVE2D_PAGE, PARTICLES_PAGE } from './pages.js';
 import { FEATURE_ORDER, FEATURE_SERVICES, featureMeta, IDLE_MODE } from './services/feature-services.js';
 import { createVisionService } from './services/vision-service.js';
 import { GESTURE_PRESET_ORDER, GESTURE_PRESETS } from './services/gesture-presets.js';
+import { WAKE_GESTURE, detectSystemWakeGesture } from './services/wake-gesture.js';
 import { REMOTE_CAMERA_ID, REMOTE_CAMERA_LABEL, REMOTE_CAMERA_STATES, createRemoteCamera } from './remote-camera.js';
 import { initAccessibility } from './accessibility.js';
 
@@ -109,6 +110,10 @@ const state = {
   pointerReach: params.get('reach') === '0' ? false : (() => {
     try { return localStorage.getItem('mocap.pointerReach') !== '0'; } catch { return true; }
   })(),
+  // 系统唤醒手势：张掌 + 另手食指下指点向掌心；触发后切到“系统”预设（默认开启）
+  wakeGesture: params.get('wake') === '0' ? false : (() => {
+    try { return localStorage.getItem('mocap.wakeGesture') !== '0'; } catch { return true; }
+  })(),
   cameraId: (() => {
     try { return localStorage.getItem('mocap.cameraId') || ''; } catch { return ''; }
   })(),
@@ -190,7 +195,7 @@ const systemMouse = {
 // 全局指向环：屏幕级悬浮层（scripts/pointer_overlay.py），由 bridge 转发 UDP 状态
 const ringOverlay = {
   visible: false, pressed: false, hover: false, moving: false,
-  style: 'pointer', clickSeq: 0, lastSentAt: 0, lastMoveAt: 0, sentVisible: false, log: [],
+  style: 'pointer', clickSeq: 0, lastSentAt: 0, lastMoveAt: 0, sentVisible: false, dwell: 0, log: [],
 };
 // 指向预设的系统级模式：有本地桥且开启全局指向环时，驱动系统鼠标 + 全局圆环；
 // 无桥 / 关闭圆环时回退到应用内双光标（原行为，也用于无桥环境的测试）。
@@ -199,6 +204,12 @@ const pointerGlobal = {
   buttonHeld: false, rawHeld: false, rawSince: 0, pressAt: 0, pressX: 0, pressY: 0, moved: 0,
   lastMoveAt: 0, lastClickAt: 0, lastPointAt: 0, target: null, hover: null,
   dwellStart: 0, dwellArmed: true, pinchArmed: true, warned: false,
+  osDwellStart: 0, osDwellArmed: true, osDwellX: 0, osDwellY: 0, osDwellHas: false,
+};
+// 系统唤醒手势的驻留 / 防重复触发状态
+const wakeGesture = {
+  candidate: '', since: 0, armed: true, wasPresent: false, absentSince: 0,
+  lastAt: 0, triggers: 0, lastKeys: '',
 };
 // 影音预设：标准手势 → 媒体 / 音量动作（经本地桥白名单执行，dry-run 只校验）
 const MEDIA_GESTURE_ACTIONS = {
@@ -265,24 +276,34 @@ let overlayLastDrawAt = 0;
 let overlayHasContent = false;
 
 // 指针 / 圆环发送节流：从 28ms / 33ms 收紧到约 60Hz / 50Hz，减少空气鼠标“拖尾”
-const CURSOR_MOVE_INTERVAL_MS = 16;
-const OVERLAY_PUSH_INTERVAL_MS = 20;
+const CURSOR_MOVE_INTERVAL_MS = 8;
+const OVERLAY_PUSH_INTERVAL_MS = 12;
+// 系统级“悬停点击”：指向任意软件时，食指稳定悬停约 1.6 秒即发送一次系统点击（应用内按钮仍为 0.8 秒）
+const OS_DWELL_MS = 1600;
+const OS_DWELL_MOVE_PX = 7;
 // 手停在原地时更强平滑抑制抖动；快速移动时快速跟随（减少一帧以上的跟随延迟）
 function cursorSmoothAlpha(motionPx) {
-  if (motionPx > 24) return 0.92;
-  if (motionPx > 10) return 0.86;
-  if (motionPx > 4) return 0.74;
-  return 0.6;
+  if (motionPx > 8) return 1;
+  if (motionPx > 2) return 0.94;
+  if (motionPx > 0.8) return 0.86;
+  return 0.72;
 }
 // 指向边缘扩展：摄像头有效区 [margin, 1-margin] 映射到屏幕 [0,1]；手不必到画面最边就能点到屏幕边缘
 const POINTER_REACH_MARGIN = 0.12;
+const POINTER_REACH_EDGE = 0.2;
 function expandPointerAxis(n) {
   const m = POINTER_REACH_MARGIN;
-  return clamp((n - m) / (1 - 2 * m), 0, 1);
+  const e = POINTER_REACH_EDGE;
+  if (n < e) return clamp(((n - m) / (e - m)) * e, 0, 1);
+  if (n > 1 - e) return 1 - clamp(((1 - n - m) / (e - m)) * e, 0, 1);
+  return n;
 }
 function unexpandPointerAxis(s) {
   const m = POINTER_REACH_MARGIN;
-  return s * (1 - 2 * m) + m;
+  const e = POINTER_REACH_EDGE;
+  if (s < e) return m + (s / e) * (e - m);
+  if (s > 1 - e) return 1 - (m + ((1 - s) / e) * (e - m));
+  return s;
 }
 
 /* ============================================================
@@ -403,6 +424,11 @@ function buildUI() {
     reachToggle.checked = !!state.pointerReach;
     reachToggle.addEventListener('change', () => setPointerReach(reachToggle.checked));
   }
+  const wakeToggle = $('wakeGestureToggle');
+  if (wakeToggle) {
+    wakeToggle.checked = !!state.wakeGesture;
+    wakeToggle.addEventListener('change', () => setWakeGesture(wakeToggle.checked));
+  }
   syncGlobalRingUI();
   video.classList.toggle('unmirrored', !state.mirror);
   // OBS 透明 / 本地桥 / VMC
@@ -486,10 +512,50 @@ function syncGesturePresetUI() {
   if (headToggle) headToggle.checked = state.headSwipe;
   const reachToggle = $('pointerReachToggle');
   if (reachToggle) reachToggle.checked = !!state.pointerReach;
+  const wakeToggle = $('wakeGestureToggle');
+  if (wakeToggle) wakeToggle.checked = !!state.wakeGesture;
+}
+
+// 指针助手 / 悬浮圆环进程的按需预热与释放：
+// - 使用“系统 / 鼠标 / 影音”时提前拉起（首帧不冷启动），离开这些预设立即释放 PowerShell / Python 进程，省内存；
+// - 测试 / dryRun 下只发消息不真正拉起进程。
+function bridgeSocketReady() {
+  return !!(bridge.connected && bridge.ws && bridge.ws.readyState === 1);
+}
+
+function warmMouseHelper() {
+  if (!bridgeSocketReady()) return;
+  bridgeSendMouse({ action: 'warm' });
+}
+
+function releaseMouseHelper() {
+  if (!bridgeSocketReady()) return;
+  try { bridge.ws.send(JSON.stringify({ type: 'mouse', action: 'release', dryRun: params.get('bridgeDry') === '1' })); } catch {}
+}
+
+function warmOverlayHelper() {
+  if (!bridgeSocketReady()) return;
+  try { bridge.ws.send(JSON.stringify({ type: 'overlay', action: 'warm', dryRun: params.get('bridgeDry') === '1' })); } catch {}
+}
+
+function releaseOverlayHelper() {
+  if (!bridgeSocketReady()) return;
+  try { bridge.ws.send(JSON.stringify({ type: 'overlay', action: 'shutdown', dryRun: params.get('bridgeDry') === '1' })); } catch {}
+}
+
+function pointerHelperNeeds(which) {
+  const preset = state.gesturePreset;
+  if (which === 'overlay') return !!state.globalRing && (preset === 'system' || preset === 'mouse');
+  if (preset === 'media' || preset === 'mouse') return true;
+  if (preset === 'system') return !!state.globalRing;
+  return false;
 }
 
 function setGesturePreset(id) {
   if (!GESTURE_PRESETS[id]) return;
+  const prevPreset = state.gesturePreset;
+  const prevMouse = pointerHelperNeeds('mouse');
+  const prevOverlay = pointerHelperNeeds('overlay');
   state.gesturePreset = id;
   try {
     localStorage.setItem('mocap.gesturePreset3', id);
@@ -514,8 +580,13 @@ function setGesturePreset(id) {
   resetSystemMouse();
   syncGesturePresetUI();
   setStatus(`预设手势：${GESTURE_PRESETS[id].title}`);
-  // 系统鼠标 / 系统级指向：提前拉起 PowerShell 鼠标助手，避免第一次移动时等启动
-  if ((id === 'mouse' || id === 'system') && bridge.connected) bridgeSendMouse({ action: 'warm' });
+  // 按需预热 / 释放系统助手与悬浮圆环：进入相关预设提前拉起，离开立即释放内存
+  const nextMouse = pointerHelperNeeds('mouse');
+  const nextOverlay = pointerHelperNeeds('overlay');
+  if (prevMouse && !nextMouse) releaseMouseHelper();
+  if (prevOverlay && !nextOverlay) releaseOverlayHelper();
+  if (!prevMouse && nextMouse) warmMouseHelper();
+  if (!prevOverlay && nextOverlay) warmOverlayHelper();
   syncGlobalRingUI();
 }
 
@@ -2446,14 +2517,15 @@ function pointerHandScreen(hand) {
 function pointerHandAt(clientX, clientY, pinch = 0.9, overrides = {}) {
   const L = videoLayout();
   let sx = clamp(clientX / cssSize.w, 0, 1);
-  const sy = clamp(clientY / cssSize.h, 0, 1);
-  if (state.mirror) sx = 1 - sx;
-  let nx = (sx * L.W - L.ox) / L.dw;
-  let ny = (sy * L.H - L.oy) / L.dh;
+  let sy = clamp(clientY / cssSize.h, 0, 1);
+  // 先按屏幕坐标反解边缘扩展，再反镜像、反投影到摄像头坐标（新映射在边缘是非线性的，不能直接对摄像头坐标反解）
   if (state.pointerReach) {
-    nx = unexpandPointerAxis(clamp(nx, 0, 1));
-    ny = unexpandPointerAxis(clamp(ny, 0, 1));
+    sx = unexpandPointerAxis(sx);
+    sy = unexpandPointerAxis(sy);
   }
+  if (state.mirror) sx = 1 - sx;
+  const nx = (sx * L.W - L.ox) / L.dw;
+  const ny = (sy * L.H - L.oy) / L.dh;
   const pointing = pinch >= 0.4;
   const tip = { x: nx, y: ny, z: 0 };
   return {
@@ -2662,6 +2734,7 @@ function overlayPush(force = false) {
     moving: ringOverlay.moving,
     style: ringOverlay.style,
     clickSeq: ringOverlay.clickSeq,
+    dwell: Math.round((ringOverlay.dwell || 0) * 1000) / 1000,
   });
 }
 
@@ -2672,6 +2745,7 @@ function overlayHide() {
   ringOverlay.pressed = false;
   ringOverlay.hover = false;
   ringOverlay.moving = false;
+  ringOverlay.dwell = 0;
   if (wasSent) overlaySend({ action: 'hide', visible: false });
 }
 
@@ -2690,12 +2764,12 @@ function syncGlobalRingUI() {
   if (!hint) return;
   if (state.gesturePreset === 'pointer') {
     hint.textContent = state.pointerReach
-      ? '当前为双手应用内指向（悬停 / 捏合单击，不移动系统光标）；边缘扩展已开：手不必到画面最边也能点到屏幕边缘'
-      : '当前为双手应用内指向（悬停 / 捏合单击，不移动系统光标）；边缘扩展已关：手需更靠近画面边缘才能点到屏幕边缘';
+      ? '当前为双手应用内指向（圆环中心 = 食指尖；悬停 / 捏合单击，不移动系统光标）；边缘扩展：中心 1:1，靠边 20% 加速到屏幕边缘'
+      : '当前为双手应用内指向（圆环中心 = 食指尖；悬停 / 捏合单击，不移动系统光标）；边缘扩展已关：按摄像头画面 1:1 映射';
   } else if (state.gesturePreset === 'system') {
     if (!state.globalRing) hint.textContent = '系统指向已选，但全局指向环关闭：回退为应用内双手指向';
     else if (!bridge.connected) hint.textContent = '系统指向需要本地桥 + Python 悬浮层；当前回退为应用内双手指向';
-    else hint.textContent = '系统指向已开启：食指尖驱动系统鼠标 + 全局圆环，页面隐藏 / 最小化后仍可点击其他程序（单系统光标，双手谁移动 / 捏合谁接管）';
+    else hint.textContent = '系统指向已开启：圆环中心 = 食指尖，驱动系统鼠标；应用内悬停 0.8 秒、任意软件悬停约 1.6 秒即单击（捏合立即点击）；页面隐藏 / 最小化后仍可操作';
   } else if (state.gesturePreset === 'mouse') {
     if (!state.globalRing) hint.textContent = '空气鼠标已开启；全局指向环关闭：仍会驱动系统鼠标，但不显示屏幕悬浮圆环';
     else if (!bridge.connected) hint.textContent = '空气鼠标需要本地桥；当前桥未连接';
@@ -2715,8 +2789,8 @@ function setPointerReach(on) {
   resetSystemMouse();
   syncGlobalRingUI();
   setStatus(on
-    ? '指向边缘扩展：开（手在画面内即可点到屏幕边缘）'
-    : '指向边缘扩展：关（按摄像头原始画面 1:1 映射）');
+    ? '指向边缘扩展：开（中心 1:1 跟手；手靠近画面边缘时加速到屏幕边缘）'
+    : '指向边缘扩展：关（按摄像头画面 1:1 映射）');
 }
 
 function setGlobalRing(on) {
@@ -2728,10 +2802,13 @@ function setGlobalRing(on) {
     hidePointerInteraction();
     overlayHide();
     resetSystemMouse();
+    releaseOverlayHelper();
+    if (state.gesturePreset === 'system' || state.gesturePreset === 'mouse') releaseMouseHelper();
   } else {
     if (state.gesturePreset === 'mouse' || pointerGlobalMode()) hidePointerInteraction();
-    if ((state.gesturePreset === 'mouse' || state.gesturePreset === 'system') && bridge.connected) {
-      bridgeSendMouse({ action: 'warm' });
+    if (state.gesturePreset === 'mouse' || state.gesturePreset === 'system') {
+      warmMouseHelper();
+      warmOverlayHelper();
     }
   }
   syncGlobalRingUI();
@@ -2778,8 +2855,14 @@ function resetPointerGlobalState() {
   pointerGlobal.lastPointAt = 0;
   pointerGlobal.pinchArmed = true;
   pointerGlobal.warned = false;
+  pointerGlobal.osDwellStart = 0;
+  pointerGlobal.osDwellArmed = true;
+  pointerGlobal.osDwellX = 0;
+  pointerGlobal.osDwellY = 0;
+  pointerGlobal.osDwellHas = false;
   ringOverlay.pressed = false;
   ringOverlay.hover = false;
+  ringOverlay.dwell = 0;
 }
 
 function pointerGlobalRaw(hand) {
@@ -2792,6 +2875,20 @@ function pointerBridgeWarn() {
   if (pointerGlobal.warned) return;
   pointerGlobal.warned = true;
   setStatus('系统级指向需要本地桥连接；已回退为应用内指向', 'error');
+}
+
+// 系统光标是“整块屏幕归一化坐标”，做应用内悬停判断时要换回本窗口的 client 坐标。
+// 自动化 / headless 下屏幕与视口不一致，沿用窗口相对映射（navigator.webdriver）；真实桌面按屏幕坐标换算。
+function pointerGlobalClientPoint() {
+  if (navigator.webdriver) {
+    return { x: pointerGlobal.x * cssSize.w, y: pointerGlobal.y * cssSize.h };
+  }
+  const sw = Math.max(1, (window.screen && window.screen.width) || cssSize.w);
+  const sh = Math.max(1, (window.screen && window.screen.height) || cssSize.h);
+  return {
+    x: pointerGlobal.x * sw - (window.screenX || 0),
+    y: pointerGlobal.y * sh - (window.screenY || 0),
+  };
 }
 
 // 系统级指向（有本地桥时）：
@@ -2924,10 +3021,11 @@ function updatePointerGlobal(now) {
   const focused = document.hasFocus() && document.visibilityState === 'visible';
   let target = null;
   if (focused && pointerGlobal.hasPos) {
-    const px = clamp(pointerGlobal.x * cssSize.w, 0, cssSize.w);
-    const py = clamp(pointerGlobal.y * cssSize.h, 0, cssSize.h);
-    const under = document.elementFromPoint(px, py);
-    target = under && under.closest ? under.closest(POINTER_TARGET_SELECTOR) : null;
+    const cp = pointerGlobalClientPoint();
+    if (cp.x >= 0 && cp.x <= cssSize.w && cp.y >= 0 && cp.y <= cssSize.h) {
+      const under = document.elementFromPoint(clamp(cp.x, 0, cssSize.w), clamp(cp.y, 0, cssSize.h));
+      target = under && under.closest ? under.closest(POINTER_TARGET_SELECTOR) : null;
+    }
   }
   if (target !== pointerGlobal.target) {
     clearPointerGlobalHover();
@@ -2944,18 +3042,56 @@ function updatePointerGlobal(now) {
     ringOverlay.hover = false;
   }
 
-  if (target && pointing && focused && pointerGlobal.dwellArmed && !pointerGlobal.buttonHeld
-    && now - pointerGlobal.dwellStart > 800 && now - pointerGlobal.lastClickAt > 350) {
-    // 停留在应用内按钮 0.8 秒：用系统级点击落在光标当前位置（与真实鼠标点击一致）
-    pointerGlobal.dwellArmed = false;
-    pointerGlobal.lastClickAt = now;
-    pointerGlobal.dwellStart = now;
-    if (bridgeSendMouse({ action: 'click' })) {
-      overlayClick();
+  // 应用内悬停 0.8 秒点击（仅在窗口前台且指向应用内可点元素时）
+  let dwellPct = 0;
+  if (target && focused && pointing && pointerGlobal.dwellArmed && !pointerGlobal.buttonHeld) {
+    const elapsed = now - pointerGlobal.dwellStart;
+    if (elapsed > 800 && now - pointerGlobal.lastClickAt > 350) {
+      pointerGlobal.dwellArmed = false;
+      pointerGlobal.lastClickAt = now;
+      pointerGlobal.dwellStart = now;
+      if (bridgeSendMouse({ action: 'click' })) overlayClick();
+      else pointerBridgeWarn();
+      dwellPct = 0;
     } else {
-      pointerBridgeWarn();
+      dwellPct = clamp(elapsed / 800, 0, 1);
     }
   }
+
+  // 系统级悬停点击：没有应用内目标时（停在桌面 / 其他软件，或页面隐藏 / 失焦），
+  // 食指在屏幕同一点稳定悬停约 1.6 秒即向当前系统光标位置发送一次点击。
+  // 移动超过 7px 会重新计时；点过一次后保持不动不会连点，移开再停才会再次点击。
+  const osCandidate = !!(pointing && !pointerGlobal.buttonHeld && pointerGlobal.hasPos && !(target && focused));
+  if (osCandidate) {
+    const sx = pointerGlobal.x * cssSize.w;
+    const sy = pointerGlobal.y * cssSize.h;
+    if (!pointerGlobal.osDwellHas
+      || Math.hypot(sx - pointerGlobal.osDwellX, sy - pointerGlobal.osDwellY) > OS_DWELL_MOVE_PX) {
+      pointerGlobal.osDwellHas = true;
+      pointerGlobal.osDwellX = sx;
+      pointerGlobal.osDwellY = sy;
+      pointerGlobal.osDwellStart = now;
+      pointerGlobal.osDwellArmed = true;
+    }
+    if (pointerGlobal.osDwellArmed) {
+      const elapsed = now - pointerGlobal.osDwellStart;
+      if (elapsed >= OS_DWELL_MS && now - pointerGlobal.lastClickAt > 450) {
+        pointerGlobal.osDwellArmed = false;
+        pointerGlobal.lastClickAt = now;
+        pointerGlobal.osDwellStart = now;
+        if (bridgeSendMouse({ action: 'click' })) overlayClick();
+        else pointerBridgeWarn();
+        dwellPct = 0;
+      } else {
+        dwellPct = Math.max(dwellPct, clamp(elapsed / OS_DWELL_MS, 0, 1));
+      }
+    }
+  } else {
+    pointerGlobal.osDwellHas = false;
+    pointerGlobal.osDwellArmed = true;
+    pointerGlobal.osDwellStart = 0;
+  }
+  ringOverlay.dwell = dwellPct;
 
   const pressedBefore = ringOverlay.pressed;
   ringOverlay.pressed = pointerGlobal.buttonHeld;
@@ -2995,6 +3131,9 @@ window.addEventListener('beforeunload', () => {
       bridge.ws?.send(JSON.stringify({ type: 'overlay', action: 'hide', visible: false, dryRun: params.get('bridgeDry') === '1' }));
     } catch {}
   }
+  // 页面关闭时释放持久 PowerShell 鼠标助手与 Python 悬浮圆环进程，避免后台残留占内存
+  releaseMouseHelper();
+  releaseOverlayHelper();
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -3238,13 +3377,14 @@ function fireMediaAction(map, gesture, now) {
   }
 }
 
-// 影音预设：同一手势稳定约 0.2 秒触发一次；手移开 / 换手势后重新武装，按住不会连续触发
-function updateMediaPreset(now) {
-  let best = null;
-  for (const h of activeHands || []) {
-    const g = h && h.gesture;
-    if (!g || g === 'None') continue;
-    const score = Number(h.gestureScore) || 0;
+  // 影音预设：优先用未去抖的原始手势（少一层 180ms 延迟），稳定约 0.11 秒即触发一次；
+  // 手移开 / 换手势后重新武装，按住不会连续触发。
+  function updateMediaPreset(now) {
+    let best = null;
+    for (const h of activeHands || []) {
+      const g = h && (h.rawGesture != null ? h.rawGesture : h.gesture);
+      if (!g || g === 'None') continue;
+      const score = Number(h.gestureScore) || 0;
     if (score < 0.55) continue;
     if (!best || score > best.score) best = { g, score };
   }
@@ -3260,13 +3400,89 @@ function updateMediaPreset(now) {
     mediaPreset.since = now;
     return;
   }
-  if (now - mediaPreset.since < 180 || mediaPreset.lastGesture === best.g) return;
+    if (now - mediaPreset.since < 110 || mediaPreset.lastGesture === best.g) return;
   mediaPreset.lastGesture = best.g;
   mediaPreset.lastAt = now;
   fireMediaAction(map, best.g, now);
 }
 
+function resetWakeGestureState() {
+  wakeGesture.candidate = '';
+  wakeGesture.since = 0;
+  wakeGesture.wasPresent = false;
+  wakeGesture.absentSince = 0;
+  wakeGesture.armed = true;
+}
+
+function setWakeGesture(on) {
+  state.wakeGesture = !!on;
+  try { localStorage.setItem('mocap.wakeGesture', on ? '1' : '0'); } catch {}
+  resetWakeGestureState();
+  syncGesturePresetUI();
+  setStatus(on
+    ? '系统唤醒手势：开（张掌 + 另手食指下指点向掌心 → 切到“系统”预设）'
+    : '系统唤醒手势：关');
+}
+
+function applySystemWakeGesture(now, det) {
+  const hadSystem = state.gesturePreset === 'system';
+  if (pageIndex !== 0) {
+    try { applyPage(0, { source: 'wake' }); } catch {}
+  }
+  if (!state.globalRing) setGlobalRing(true);
+  if (!hadSystem) setGesturePreset('system');
+  else {
+    warmMouseHelper();
+    warmOverlayHelper();
+  }
+  const live = !!state.globalRing && bridge.connected;
+  showBriefToast('系统唤醒', hadSystem ? '已在「系统」预设' : '已切到「系统」预设', live ? '食指指向 · 悬停 1.6 秒点击' : '本地桥未连接，回退应用内指向');
+  setStatus(live
+    ? '系统唤醒：已切到“系统”预设；食指指向，悬停约 1.6 秒可点击任意软件'
+    : '系统唤醒：已切到“系统”预设；本地桥未连接，暂时回退应用内指向', live ? 'ok' : 'warn');
+  wakeGesture.lastAt = now || 0;
+  wakeGesture.triggers += 1;
+  wakeGesture.lastKeys = det ? det.key : '';
+  wakeGesture.armed = false;
+  wakeGesture.wasPresent = true;
+  wakeGesture.absentSince = 0;
+}
+
+// 系统唤醒手势：张掌 + 另手食指下指点向掌心；稳定约 0.32 秒触发一次，按住不重复，移开后再次使用可再次切换。
+function updateSystemWakeGesture(now) {
+  if (!state.wakeGesture || (a11y && a11y.isOpen && a11y.isOpen())) {
+    wakeGesture.candidate = '';
+    wakeGesture.since = 0;
+    wakeGesture.wasPresent = false;
+    return false;
+  }
+  const det = detectSystemWakeGesture(activeHands || []);
+  if (det) {
+    wakeGesture.wasPresent = true;
+    if (wakeGesture.candidate !== det.key) {
+      wakeGesture.candidate = det.key;
+      wakeGesture.since = now;
+    }
+    if (wakeGesture.armed && now - wakeGesture.since >= WAKE_GESTURE.holdMs) {
+      applySystemWakeGesture(now, det);
+      return true;
+    }
+    return false;
+  }
+  wakeGesture.candidate = '';
+  wakeGesture.since = 0;
+  if (wakeGesture.wasPresent) {
+    wakeGesture.wasPresent = false;
+    wakeGesture.absentSince = now;
+  }
+  if (!wakeGesture.armed && now - wakeGesture.absentSince >= WAKE_GESTURE.releaseMs) {
+    wakeGesture.armed = true;
+  }
+  return false;
+}
+
 function processControls(now) {
+  if (updateSystemWakeGesture(now)) return;
   if (state.gesturePreset === 'off') return;
   if (state.gesturePreset === 'pointer') {
     updatePointerInteraction(now);
@@ -4011,7 +4227,7 @@ window.__demo = {
       wire: overlayWire(),
       shouldShow: overlayShouldShow(),
       globalPointer: pointerGlobalMode(),
-      pointerReach: { enabled: !!state.pointerReach, margin: POINTER_REACH_MARGIN },
+      pointerReach: { enabled: !!state.pointerReach, margin: POINTER_REACH_MARGIN, edge: POINTER_REACH_EDGE },
       pointerMode: state.gesturePreset === 'pointer'
         ? 'app'
         : state.gesturePreset === 'system'
@@ -4026,19 +4242,35 @@ window.__demo = {
       state: {
         visible: ringOverlay.visible, sentVisible: ringOverlay.sentVisible,
         pressed: ringOverlay.pressed, hover: ringOverlay.hover, moving: ringOverlay.moving,
-        style: ringOverlay.style, clickSeq: ringOverlay.clickSeq,
+        style: ringOverlay.style, clickSeq: ringOverlay.clickSeq, dwell: ringOverlay.dwell,
       },
       log: ringOverlay.log.map((m) => ({ ...m })),
       global: {
         active: pointerGlobal.active, x: Math.round(pointerGlobal.x * 1000) / 1000, y: Math.round(pointerGlobal.y * 1000) / 1000,
         target: pointerGlobal.target ? (pointerGlobal.target.id || pointerGlobal.target.dataset?.preset || pointerGlobal.target.className || 'target') : null,
         buttonHeld: pointerGlobal.buttonHeld, handKey: pointerGlobal.handKey,
+        osDwellStart: pointerGlobal.osDwellStart, osDwellArmed: pointerGlobal.osDwellArmed,
+        osDwellHas: pointerGlobal.osDwellHas, lastClickAt: pointerGlobal.lastClickAt,
       },
     };
   },
   setGlobalRing,
   setPointerReach,
+  setWakeGesture,
   pointerHandAt,
+  get wakeGesture() {
+    return {
+      enabled: !!state.wakeGesture,
+      candidate: wakeGesture.candidate,
+      armed: wakeGesture.armed,
+      wasPresent: wakeGesture.wasPresent,
+      triggers: wakeGesture.triggers,
+      lastAt: Math.round(wakeGesture.lastAt),
+      lastKeys: wakeGesture.lastKeys,
+      holdMs: WAKE_GESTURE.holdMs,
+      releaseMs: WAKE_GESTURE.releaseMs,
+    };
+  },
   get media() { return { log: mediaPreset.log.map((e) => ({ ...e })), last: mediaPreset.log.length ? { ...mediaPreset.log[mediaPreset.log.length - 1] } : null }; },
   get workerTrack() { return trackPumpActive; },
   get live2d() { return { ready: !!live2dView, loaded: live2dLoaded, instance: live2dView }; },

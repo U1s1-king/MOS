@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="theme-color" content="#f6eef2" />
 <title>MOS · Motion Studio</title>
-<meta name="description" content="MOS 是一个本地运行的动态捕捉工作台：摄像头手势 / 面部捕捉、应用内指向 + 悬停单击、空气鼠标、Live2D 与支持手势 / 面部互动的粒子库。" />
+  <meta name="description" content="MOS 是一个本地运行的动态捕捉工作台：摄像头手势 / 面部捕捉、双手应用内指向、系统级指向（悬停点击任意软件）、空气鼠标、影音手势、Live2D 与支持手势 / 面部互动的粒子库。" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23d95b86'/%3E%3Cpath d='M8 22V10l5 6 5-6v12' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='11' r='2' fill='%23ffd7e5'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./styles.css" />
 <link rel="stylesheet" href="./src/accessibility.css" />
@@ -67,7 +67,7 @@
       <div class="page-copy">
         <div class="eyebrow">MOTION STUDIO · LOCAL FIRST</div>
         <h1>MOS</h1>
-      <p>MOS 是一个本地运行的动态捕捉工作台：用摄像头捕捉手和脸，默认用“指向 + 悬停单击”在本应用内点按（不移动系统光标，更跟手），也可以切到空气鼠标控制整台电脑，或驱动 Live2D 模型；粒子库是按需加载、离开即释放的独立玩法页，支持鼠标 / 触摸，也可以开启手势与面部互动。所有推理都在本机完成，摄像头画面不会上传。</p>
+<p>MOS 是一个本地运行的动态捕捉工作台：用摄像头捕捉手和脸，默认用“指向 + 悬停单击”在本应用内点按（圆环中心 = 食指尖，不移动系统光标，更跟手）；也可以切到“系统”预设让食指尖控制整台电脑——应用内悬停 0.8 秒、任意软件悬停约 1.6 秒自动单击，或做“张掌 + 食指下指”唤醒手势直接切入；还有空气鼠标、影音手势、Live2D 与粒子库。所有推理都在本机完成，摄像头画面不会上传。</p>
       </div>
       <div class="metric-grid">
         <div class="metric-card">
@@ -92,11 +92,11 @@
         </div>
       </div>
       <div class="tips-row">
-        <span class="tip-chip">默认：双手指向 · 悬停 0.8 秒 / 捏合单击</span>
+<span class="tip-chip">默认：双手指向 · 圆环中心=食指尖 · 悬停 0.8 秒 / 捏合单击</span>
         <span class="tip-chip">双击 / 拖动：切到“鼠标”预设</span>
         <span class="tip-chip">双手：各一个应用内光标，各指各的</span>
         <span class="tip-chip">指向=本应用内 · 鼠标=整台电脑（需本地桥）</span>
-        <span class="tip-chip">跨程序：切“系统”或“鼠标”预设</span>
+<span class="tip-chip">跨程序：切“系统”/“鼠标”，或张掌 + 食指下指唤醒；任意软件悬停 1.6 秒单击</span>
         <span class="tip-chip">Live2D：面部驱动，独立按需加载</span>
 <span class="tip-chip">粒子库：支持手势 / 面部互动，离开即释放</span>
         <span class="tip-chip">滑动翻页：切到标准 / 左右手 / 仅翻页</span>
@@ -176,7 +176,7 @@
         <span class="hint" id="gesturePresetHint">双手指向（应用内 + 悬停单击）</span>
       </div>
       <div class="segmented eight" id="gesturePresets"></div>
-      <p class="mode-tip" id="gestureLegend">默认指向：双手各一个应用内光标，指向按钮悬停高亮，停留约 0.8 秒或捏合点击；不移动系统光标、不经过本地桥，所以更跟手。已启用“边缘扩展”：手不必到摄像头最边上也能点到屏幕边缘。需要跨程序 / 最小化后继续指向时，切到“系统”预设。</p>
+<p class="mode-tip" id="gestureLegend">默认指向：双手各一个应用内光标，圆环中心 = 食指尖，指向按钮悬停高亮，停留约 0.8 秒或捏合点击；不移动系统光标、不经过本地桥，所以更跟手。边缘扩展：中心 60% 保持 1:1，只有靠边 20% 才加速到屏幕边缘。需要跨程序 / 最小化后继续指向时，切到“系统”预设，或做“张掌 + 食指下指”唤醒手势。</p>
       <div class="click-gesture-row">
         <span>系统鼠标左键手势</span>
         <select id="mouseClickGesture" aria-label="系统鼠标左键手势">
@@ -184,9 +184,10 @@
           <option value="fist">握拳</option>
         </select>
       </div>
-      <div class="toggles">
-        <label class="toggle"><input type="checkbox" id="pointerReachToggle" checked /><i></i><span>指向边缘扩展（手不必到画面最边也能点到屏幕边缘）</span></label>
-        <label class="toggle"><input type="checkbox" id="headSwipeToggle" /><i></i><span>头部左右扭翻页（默认关闭，头部只驱动模型）</span></label>
+        <div class="toggles">
+          <label class="toggle"><input type="checkbox" id="pointerReachToggle" checked /><i></i><span>指向边缘扩展（中心 1:1 跟手；靠边 20% 加速到屏幕边缘）</span></label>
+          <label class="toggle"><input type="checkbox" id="wakeGestureToggle" checked /><i></i><span>系统唤醒手势（张掌 + 另手食指下指点向掌心 → 切到“系统”指向）</span></label>
+          <label class="toggle"><input type="checkbox" id="headSwipeToggle" /><i></i><span>头部左右扭翻页（默认关闭，头部只驱动模型）</span></label>
         <label class="toggle"><input type="checkbox" id="flipHandsToggle" /><i></i><span>左右手反向（手势与模型）</span></label>
       </div>
     </section>
@@ -198,7 +199,7 @@
         <label class="toggle"><input type="checkbox" id="mirrorToggle" checked /><i></i><span>镜像画面</span></label>
         <label class="toggle"><input type="checkbox" id="globalRingToggle" checked /><i></i><span>全局指向环（“系统”/“鼠标”预设时显示）</span></label>
       </div>
-      <p class="mode-tip" id="ringStatus">当前为双手应用内指向（悬停 / 捏合单击，不移动系统光标）；边缘扩展已开：手不必到画面最边也能点到屏幕边缘</p>
+        <p class="mode-tip" id="ringStatus">当前为双手应用内指向（圆环中心 = 食指尖；悬停 / 捏合单击，不移动系统光标）；边缘扩展：中心 1:1，靠边 20% 加速到屏幕边缘</p>
     </section>
 
     <section class="block">
@@ -263,11 +264,11 @@
     <div class="onboard-card">
       <div class="eyebrow">MOS · MEDIAPIPE · WEBGL · LOCAL FIRST</div>
       <h1>让身体<br />成为控制器</h1>
-    <p class="lead">MOS 默认是“双手指向 + 悬停单击”：两只手各一个应用内光标，指向按钮悬停高亮，停留约 0.8 秒或捏合点击，不移动系统光标，所以更跟手；手的活动范围有边缘扩展，不必贴到摄像头最边上也能点到屏幕边缘。需要控制整台电脑时，可以切到“系统”预设（本地桥 + 系统鼠标 + 屏幕悬浮圆环，页面隐藏 / 最小化后仍可控制其他程序）或“鼠标”空气鼠标（支持拖动 / 双击）；“影音”预设可用手势控制播放 / 音量。也可以进入 Live2D 让表情和头部驱动模型，或打开粒子库玩内置粒子效果。底部导航在控制台 / Live2D / 粒子库之间切换；右侧选择摄像头、捕捉模式和预设。只显示关键点，不显示摄像头画面；没有摄像头也可以使用 Live2D 与粒子库。</p>
+    <p class="lead">MOS 默认是“双手指向 + 悬停单击”：两只手各一个应用内光标，圆环中心 = 食指指尖，指向按钮悬停高亮，停留约 0.8 秒或捏合点击，不移动系统光标，所以更跟手；边缘扩展保持中心 1:1，只在靠近画面边缘时加速到屏幕边缘。需要控制整台电脑时，切到“系统”预设（本地桥 + 系统鼠标 + 屏幕悬浮圆环；应用内悬停 0.8 秒、任意软件悬停约 1.6 秒自动单击，捏合立即点击；页面隐藏 / 最小化后仍可操作），或切“鼠标”空气鼠标（支持拖动 / 双击）；做“张掌 + 另手食指下指点向掌心”的唤醒手势可直接切入系统指向；“影音”预设可用手势控制播放 / 音量。也可以进入 Live2D 让表情和头部驱动模型，或打开粒子库玩内置粒子效果。底部导航在控制台 / Live2D / 粒子库之间切换；右侧选择摄像头、捕捉模式和预设。只显示关键点，不显示摄像头画面；没有摄像头也可以使用 Live2D 与粒子库。</p>
       <ul class="features">
         <li><span>01</span>无边框桌面窗口：底部选页，右侧选摄像头、模式与预设</li>
         <li><span>02</span>手势+面部同时捕捉：指向 / 空气鼠标、Live2D 表情可同时进行</li>
-        <li><span>03</span>默认双手应用内“指向 + 悬停单击”（边缘扩展）；跨程序切“系统”或“鼠标”，影音控制用“影音”；头部默认只驱动模型</li>
+        <li><span>03</span>默认双手应用内“指向 + 悬停单击”（圆环中心 = 食指尖）；跨程序切“系统”或“鼠标”，或做“张掌 + 食指下指”唤醒手势；系统级任意软件悬停 1.6 秒自动单击；影音控制用“影音”；头部默认只驱动模型</li>
         <li><span>04</span>Live2D 与粒子库按需加载；粒子库支持手势 / 面部互动，离开页面即停止并释放资源</li>
         <li><span>05</span>无障碍沟通：内置手语 / 口型基础词库 + 自定义词库、语音转写与翻译、语音操控电脑（顶栏“无障碍”按钮）</li>
       </ul>

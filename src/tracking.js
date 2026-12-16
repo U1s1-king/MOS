@@ -146,8 +146,19 @@ export class HandTracker {
       const prev = this.smooth.get(key);
       // 复用上一帧的点对象 / 数组，避免每个结果分配 21 个新对象（降低 GC 与内存抖动）
       const pts = prev && prev.length === 21 ? prev : new Array(21);
-      // 手部平滑时间常数略短一些，让 VRM 手指和翻页手感更跟手
-      const alpha = 1 - Math.exp(-dt / 0.04);
+      // 自适应平滑：快速移动时几乎直通（指针跟手），静止时才加强滤波压抖动
+      let rawPx = 0;
+      let rawPy = 0;
+      let rawN = 0;
+      for (const idx of PALM_IDX) {
+        const r = raw[idx];
+        if (r) { rawPx += r.x; rawPy += r.y; rawN += 1; }
+      }
+      if (rawN) { rawPx /= rawN; rawPy /= rawN; }
+      const hasPrevRaw = !!(prev && prev._rawX != null);
+      const rawSpeed = hasPrevRaw && rawN ? Math.hypot(rawPx - prev._rawX, rawPy - prev._rawY) / Math.max(dt, 0.001) : 0;
+      const handTau = rawSpeed > 1.6 ? 0.014 : rawSpeed > 0.55 ? 0.024 : 0.05;
+      const alpha = 1 - Math.exp(-dt / handTau);
       for (let i = 0; i < 21; i++) {
         const r = raw[i];
         let p = pts[i];
@@ -166,6 +177,7 @@ export class HandTracker {
         }
       }
       nextSmooth.set(key, pts);
+      if (rawN) { pts._rawX = rawPx; pts._rawY = rawPy; }
 
       const palm = PALM_IDX.reduce((acc, i) => ({ x: acc.x + pts[i].x / 5, y: acc.y + pts[i].y / 5 }), { x: 0, y: 0 });
       const wrist = pts[0];
@@ -202,7 +214,7 @@ export class HandTracker {
       const prevPalm = prev?._palm || palm;
       const instVx = (palm.x - prevPalm.x) / dt;
       const instVy = (palm.y - prevPalm.y) / dt;
-      const vAlpha = 1 - Math.exp(-dt / 0.07);
+      const vAlpha = 1 - Math.exp(-dt / 0.05);
       const vel = {
         x: prevVel.x + (instVx - prevVel.x) * vAlpha,
         y: prevVel.y + (instVy - prevVel.y) * vAlpha,
@@ -225,6 +237,7 @@ export class HandTracker {
         longCount: fingers.longCount,
         vel,
         gesture: gs.name,
+        rawGesture,
         gestureScore: g ? g.score : 0,
         source: 'mediapipe',
       });

@@ -39,7 +39,7 @@ Apache-2.0 全文在 `vendor/tasks-vision/LICENSE`；上游：<https://github.co
 | Windows `System.Speech`（SAPI）语音识别 | Windows / .NET Framework 系统组件 | 本地离线语音转文字与语音命令（`scripts/voice_listen.ps1`，经本地桥启动）；不随仓库分发，识别器取决于系统已安装语言包 |
 | Node.js / Python / Chrome / Edge | 各自许可 | 用户本机环境，不随仓库分发 |
 
-MOS 自己的代码（包括无障碍工作台的 `src/accessibility.js` / `src/accessibility.css`、`scripts/voice_listen.ps1`、`bridge/system.ps1`、`server.mjs` 的 `/translate` 代理）适用项目 MIT；`voice_listen.ps1` 调用 Windows 系统组件 `System.Speech`；`bridge/system.ps1` 用 Win32 `keybd_event` 发送白名单媒体 / 音量虚拟键；`/translate` 只在用户开启在线翻译时把文本转发给第三方 MyMemory。内置手势词表使用 MediaPipe GestureRecognizer 的标准手型类别（Apache-2.0 运行库输出的手势名）映射到项目自定义的常用词，另按伸出指数兜底数字 1–5；内置口型音节与常用词卡是项目自身的数据。`docs/ACCESSIBILITY.md` 里的 Geo-Sign、sign.mt、LipNet、VSDLM、AV-HuBERT、Vosk、Argos Translate 等参考项目均未随仓库分发或并入代码。
+MOS 自己的代码（包括无障碍工作台的 `src/accessibility.js` / `src/accessibility.css`、`scripts/voice_listen.ps1`、`bridge/system.ps1`、`bridge/mouse.ps1`、`scripts/pointer_overlay.py`、`src/services/wake-gesture.js`、`server.mjs` 的 `/translate` 代理）适用项目 MIT；`voice_listen.ps1` 调用 Windows 系统组件 `System.Speech`；`bridge/system.ps1` 与常驻 `bridge/mouse.ps1` 用 Win32 `keybd_event` 发送白名单媒体 / 音量虚拟键（后者另用 `SetCursorPos` / `mouse_event` 执行系统鼠标移动与点击）；`/translate` 只在用户开启在线翻译时把文本转发给第三方 MyMemory。系统唤醒手势与系统级悬停点击完全在本机用 MediaPipe 手部关键点 / 手指状态计算，不调用云端识别。内置手势词表使用 MediaPipe GestureRecognizer 的标准手型类别（Apache-2.0 运行库输出的手势名）映射到项目自定义的常用词，另按伸出指数兜底数字 1–5；内置口型音节与常用词卡是项目自身的数据。`docs/ACCESSIBILITY.md` 里的 Geo-Sign、sign.mt、LipNet、VSDLM、AV-HuBERT、Vosk、Argos Translate 等参考项目均未随仓库分发或并入代码。
 
 ## 不包含在仓库里的东西
 
@@ -55,6 +55,7 @@ MOS 自己的代码（包括无障碍工作台的 `src/accessibility.js` / `src/
 - MediaPipe 的 `vendor/tasks-vision/NOTICE` 提到其 API 可能向 Google 上报性能 / 使用指标；这是第三方运行库的隐私条款，不是 MOS 上传摄像头画面。
 - 手机无线摄像头：局域网内 WebRTC 点对点直连，不使用云服务器、STUN 或 TURN；MOS 不录制、不保存画面；信令只转发 SDP / ICE；配对 token 一次性、默认 5 分钟有效；手机页通过本机自签名 HTTPS 提供。信令中继仅在手机从局域网 IP 连入时，把 `.local` mDNS 候选重写为同一局域网内的真实 IP（不向公网发送）；配对弹窗可切换网卡地址。
 - 全局指向环悬浮窗只读取系统光标位置与手型光标状态，不抓屏、不记录输入。
+- 系统唤醒手势、系统级悬停点击与系统指针都在本机计算：只读取手部关键点 / 手指状态、系统光标位置与鼠标按键；悬停点击只向当前系统光标位置发送一次系统 click，不读取其他程序内容。离开“系统 / 鼠标 / 影音”预设或关闭页面时，会结束常驻 PowerShell 鼠标助手与 Python 圆环进程；悬浮窗不抓屏、不落盘。
 - 无障碍工作台的自定义手语 / 口型词库（特征样本）与大字模式设置只保存在本机浏览器 `localStorage`；导出 / 导入由用户主动操作。摄像头画面、麦克风音频与语音识别结果不上传到 MOS 服务器；只有用户开启“在线翻译”时，待翻译文本才会发给第三方翻译服务。
 
 ## 第三方 MIT 许可文本
