@@ -255,28 +255,30 @@ function mediaGuideHTML() {
       '<span class="media-action"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (MEDIA_ICON_SVG[ui.icon] || '') + '</svg>' + map.label + '</span>' +
       '</div>';
   }).join('');
-  return '<div class="media-guide-head"><b>做什么手势 → 发生什么</b><span>停稳约 0.1 秒触发</span></div>' +
+  return '<div class="media-guide-head"><b>做什么手势 → 发生什么</b><span>停稳约 0.1 秒 · 不连发</span></div>' +
     '<div class="media-grid" role="list">' + tiles + '</div>' +
-    '<div class="media-guide-foot">按住不连发；手移开或换手势后可再次触发 · 需要本地桥</div>';
+    '<div class="media-guide-foot">手移开或换手势后可再次触发 · 需要本地桥</div>';
 }
 // 用 5 根手指的伸出 / 收起状态画一个极简手势图，避免“我爱你手势”这种只有名字看不懂的情况
 function mediaHandSVG(ui) {
   const f = (ui && ui.fingers) || [0, 0, 0, 0, 0];
-  const xs = [20.4, 17.4, 14.4, 11.4]; // 食指、中指、无名指、小指
-  const extY = [4.6, 4.2, 4.6, 7.4];
-  const lines = [];
-  for (let i = 0; i < 4; i++) {
-    const x = xs[i];
-    const up = f[i + 1] ? extY[i] : 11.4;
-    lines.push('<line x1="' + x + '" y1="16" x2="' + x + '" y2="' + up + '"/>');
-  }
-  // 拇指：伸出时向左上，收起时短拇指贴掌
-  lines.push(f[0] ? '<line x1="9.6" y1="20.4" x2="4.6" y2="11.2"/>' : '<line x1="9.6" y1="20.4" x2="6.4" y2="16.6"/>');
+  const xs = [20.2, 17.3, 14.4, 11.5]; // 食指、中指、无名指、小指
+  const extY = [3.8, 3.4, 4.0, 6.6];
+  const curlY = 11.8;
+  const finger = (x, y2, w) => {
+    // 先画深色描边、再画浅色填充，形成圆润的“手指胶囊”
+    return '<line x1="' + x + '" y1="15.6" x2="' + x + '" y2="' + y2 + '" stroke="currentColor" stroke-width="' + (w + 1.8) + '"/>' +
+      '<line x1="' + x + '" y1="15.6" x2="' + x + '" y2="' + y2 + '" stroke="var(--hand-fill, #ffe4ee)" stroke-width="' + w + '"/>';
+  };
+  const fingers = f.slice(1).map((up, i) => finger(xs[i], up ? extY[i] : curlY, 2.5)).join('');
+  const thumb = f[0]
+    ? '<line x1="10.4" y1="21.2" x2="4.4" y2="11.0" stroke="currentColor" stroke-width="5.6"/><line x1="10.4" y1="21.2" x2="4.4" y2="11.0" stroke="var(--hand-fill, #ffe4ee)" stroke-width="3.6"/>'
+    : '<line x1="10.4" y1="20.4" x2="6.8" y2="16.2" stroke="currentColor" stroke-width="5.2"/><line x1="10.4" y1="20.4" x2="6.8" y2="16.2" stroke="var(--hand-fill, #ffe4ee)" stroke-width="3.3"/>';
+  const palm = '<path d="M10.4 14.8 Q9.2 14.8 9.1 16.4 L8.9 21.0 Q8.8 26.4 13.6 26.8 L19.0 26.8 Q23.9 26.4 23.8 21.0 L23.8 16.4 Q23.7 14.8 22.4 14.8 Z" fill="var(--hand-fill, #ffe4ee)" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>';
+  const cuff = '<rect x="10.8" y="26.2" width="11.8" height="4.6" rx="2.3" fill="#f2a8c1" stroke="currentColor" stroke-width="1.2"/>';
+  const inner = fingers + palm + cuff + thumb;
   const rot = ui && ui.flip ? ' transform="rotate(180 16 16)"' : '';
-  return '<svg viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"' + rot + '>' +
-    '<rect x="9" y="15" width="15" height="12" rx="5" fill="rgba(255,255,255,0.7)"/>' +
-    lines.join('') +
-    '</svg>';
+  return '<svg viewBox="0 0 32 32" width="26" height="26" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g' + rot + '>' + inner + '</g></svg>';
 }
 const mediaPreset = { candidate: '', since: 0, lastGesture: '', lastAt: 0, log: [] };
 // 手机无线摄像头（局域网）：配对弹窗 + WebRTC 会话

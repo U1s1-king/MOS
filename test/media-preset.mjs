@@ -55,6 +55,26 @@ assert.equal(/PowerShell|常驻媒体助手|0\.11 秒|不执行任意脚本/.tes
 assert.ok(initial.legendTitle.includes('本地桥'), '技术细节放在 title 提示里');
 assert.equal(initial.page, 0);
 
+// 版式：每行手势图左对齐、不压文字；箭头在行内；动作右对齐（防止“倒大拇指”旋转把图标甩到下一行）
+const geo = await page.evaluate(() => Array.from(document.querySelectorAll('#gestureLegend .media-tile')).map((t) => {
+  const tr = t.getBoundingClientRect();
+  const ir = t.querySelector('.media-hand-icon').getBoundingClientRect();
+  const hr = t.querySelector('.media-hand').getBoundingClientRect();
+  const ar = t.querySelector('.media-arrow').getBoundingClientRect();
+  const ac = t.querySelector('.media-action').getBoundingClientRect();
+  return {
+    hand: t.querySelector('.media-hand').textContent,
+    iconX: Math.round(ir.x - tr.x), iconRight: Math.round(ir.right), labelX: Math.round(hr.x),
+    iconY: Math.round(ir.y - tr.y), arrowInside: ar.x > tr.x && ar.right < tr.right,
+    actionRight: Math.round(tr.right - ac.right),
+  };
+}));
+assert.ok(geo.every((g) => g.iconX === geo[0].iconX), `每行手势图应左对齐：${JSON.stringify(geo)}`);
+assert.ok(geo.every((g) => g.iconRight <= g.labelX + 1), `手势图不应压到文字：${JSON.stringify(geo)}`);
+assert.ok(geo.every((g) => g.iconY >= 0 && g.iconY <= 8), `手势图应在行内垂直居中：${JSON.stringify(geo)}`);
+assert.ok(geo.every((g) => g.arrowInside), `箭头应在行内：${JSON.stringify(geo)}`);
+assert.ok(geo.every((g) => Math.abs(g.actionRight - geo[0].actionRight) <= 2), `动作应右对齐：${JSON.stringify(geo)}`);
+
 // 切到其它预设：对照卡隐藏，恢复一句话说明；切回影音再出现
 await page.evaluate(() => window.__demo.setGesturePreset('pointer'));
 await sleep(130);
