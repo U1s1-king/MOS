@@ -475,6 +475,8 @@ body[data-page="avatar"] .pagebar { display: flex; }
 .segmented.five button { font-size: 10.5px; padding: 8px 1px; }
 .segmented.six { grid-template-columns: repeat(3, 1fr); }
 .segmented.six button { font-size: 10.5px; padding: 7px 1px; }
+.segmented.eight { grid-template-columns: repeat(4, 1fr); }
+.segmented.eight button { font-size: 10px; padding: 7px 1px; }
 .segmented button {
   border: 0;
   background: transparent;
@@ -2137,6 +2139,19 @@ body.obs-mode .remote-modal { display: none !important; }
   color: var(--muted);
 }
 .remote-url-row { display: flex; gap: 8px; }
+.remote-host-row { margin-top: 10px; }
+.remote-host-row.hidden { display: none; }
+.remote-select {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
 .remote-url-row input {
   flex: 1 1 auto;
   min-width: 0;

@@ -22,7 +22,7 @@ const initial = await page.evaluate(() => ({
   selectValue: document.getElementById('mouseClickGesture').value,
 }));
 assert.equal(initial.preset, 'mouse');
-assert.equal(initial.count, 6);
+assert.equal(initial.count, 8);
 assert.equal(initial.active, 'mouse');
 assert.equal(initial.leftButton, 'pinch');
 assert.equal(initial.selectValue, 'pinch');

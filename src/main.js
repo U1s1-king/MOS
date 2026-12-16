@@ -105,10 +105,9 @@ const state = {
   globalRing: params.get('ring') === '0' ? false : (() => {
     try { return localStorage.getItem('mocap.globalRing') !== '0'; } catch { return true; }
   })(),
-  // 系统级指向（驱动系统鼠标 + 全局圆环，可跨程序）：默认关闭；指向预设默认走应用内光标 + 悬停单击
-  systemPointer: (() => {
-    if (params.get('systemPointer') === '1' || params.get('pointerGlobal') === '1' || params.get('overlay') === '1') return true;
-    try { return localStorage.getItem('mocap.systemPointer') === '1'; } catch { return false; }
+  // 指向边缘扩展：默认开启，把摄像头有效区 [12%, 88%] 映射到屏幕 [0,1]，手不必到画面最边也能点到屏幕边缘
+  pointerReach: params.get('reach') === '0' ? false : (() => {
+    try { return localStorage.getItem('mocap.pointerReach') !== '0'; } catch { return true; }
   })(),
   cameraId: (() => {
     try { return localStorage.getItem('mocap.cameraId') || ''; } catch { return ''; }
@@ -201,10 +200,22 @@ const pointerGlobal = {
   lastMoveAt: 0, lastClickAt: 0, lastPointAt: 0, target: null, hover: null,
   dwellStart: 0, dwellArmed: true, pinchArmed: true, warned: false,
 };
+// 影音预设：标准手势 → 媒体 / 音量动作（经本地桥白名单执行，dry-run 只校验）
+const MEDIA_GESTURE_ACTIONS = {
+  Closed_Fist: { action: 'media', command: 'playpause', label: '播放 / 暂停' },
+  Victory: { action: 'media', command: 'next', label: '下一首' },
+  Pointing_Up: { action: 'media', command: 'prev', label: '上一首' },
+  Open_Palm: { action: 'volume', direction: 'mute', label: '静音' },
+  Thumb_Up: { action: 'volume', direction: 'up', label: '音量增大' },
+  Thumb_Down: { action: 'volume', direction: 'down', label: '音量减小' },
+  ILoveYou: { action: 'media', command: 'stop', label: '停止播放' },
+};
+const mediaPreset = { candidate: '', since: 0, lastGesture: '', lastAt: 0, log: [] };
 // 手机无线摄像头（局域网）：配对弹窗 + WebRTC 会话
 const remoteUI = {
   instance: null, pairing: null, state: REMOTE_CAMERA_STATES.IDLE, error: '',
   modalOpen: false, hideTimer: 0,
+  host: '', qrByHost: {}, qrFetching: '',
 };
 
 let renderFps = 60;
@@ -262,6 +273,16 @@ function cursorSmoothAlpha(motionPx) {
   if (motionPx > 10) return 0.86;
   if (motionPx > 4) return 0.74;
   return 0.6;
+}
+// 指向边缘扩展：摄像头有效区 [margin, 1-margin] 映射到屏幕 [0,1]；手不必到画面最边就能点到屏幕边缘
+const POINTER_REACH_MARGIN = 0.12;
+function expandPointerAxis(n) {
+  const m = POINTER_REACH_MARGIN;
+  return clamp((n - m) / (1 - 2 * m), 0, 1);
+}
+function unexpandPointerAxis(s) {
+  const m = POINTER_REACH_MARGIN;
+  return s * (1 - 2 * m) + m;
 }
 
 /* ============================================================
@@ -377,10 +398,10 @@ function buildUI() {
     ringToggle.checked = state.globalRing;
     ringToggle.addEventListener('change', () => setGlobalRing(ringToggle.checked));
   }
-  const sysPointerToggle = $('systemPointerToggle');
-  if (sysPointerToggle) {
-    sysPointerToggle.checked = !!state.systemPointer;
-    sysPointerToggle.addEventListener('change', () => setSystemPointer(sysPointerToggle.checked));
+  const reachToggle = $('pointerReachToggle');
+  if (reachToggle) {
+    reachToggle.checked = !!state.pointerReach;
+    reachToggle.addEventListener('change', () => setPointerReach(reachToggle.checked));
   }
   syncGlobalRingUI();
   video.classList.toggle('unmirrored', !state.mirror);
@@ -463,8 +484,8 @@ function syncGesturePresetUI() {
   if (clickSel) clickSel.value = state.mouseClickGesture;
   const headToggle = $('headSwipeToggle');
   if (headToggle) headToggle.checked = state.headSwipe;
-  const sysPointerToggle = $('systemPointerToggle');
-  if (sysPointerToggle) sysPointerToggle.checked = !!state.systemPointer;
+  const reachToggle = $('pointerReachToggle');
+  if (reachToggle) reachToggle.checked = !!state.pointerReach;
 }
 
 function setGesturePreset(id) {
@@ -483,6 +504,9 @@ function setGesturePreset(id) {
   lastSwitchAt = 0;
   lastAppSwitch = 0;
   lastTabSwitch = 0;
+  mediaPreset.candidate = '';
+  mediaPreset.since = 0;
+  mediaPreset.lastGesture = '';
   hidePointerInteraction();
   resetPointerGlobalState();
   pointerGlobal.active = false;
@@ -491,7 +515,7 @@ function setGesturePreset(id) {
   syncGesturePresetUI();
   setStatus(`预设手势：${GESTURE_PRESETS[id].title}`);
   // 系统鼠标 / 系统级指向：提前拉起 PowerShell 鼠标助手，避免第一次移动时等启动
-  if ((id === 'mouse' || (id === 'pointer' && state.systemPointer)) && bridge.connected) bridgeSendMouse({ action: 'warm' });
+  if ((id === 'mouse' || id === 'system') && bridge.connected) bridgeSendMouse({ action: 'warm' });
   syncGlobalRingUI();
 }
 
@@ -972,17 +996,55 @@ function renderRemoteModal() {
   const urlInput = $('remoteUrl');
   const copyBtn = $('remoteCopy');
   const retry = $('remoteRetry');
+  const hostRow = $('remoteHostRow');
+  const hostSelect = $('remoteHostSelect');
+  let hasQr = false;
   if (pairing) {
-    if (urlInput && urlInput.value !== pairing.url) urlInput.value = pairing.url;
-    if (qr && pairing.qrDataUrl && qr.getAttribute('src') !== pairing.qrDataUrl) qr.src = pairing.qrDataUrl;
-    if (copyBtn) copyBtn.disabled = !pairing.url;
+    const hosts = Array.isArray(pairing.hosts) && pairing.hosts.length ? pairing.hosts : (pairing.host ? [pairing.host] : []);
+    if (!remoteUI.host || !hosts.includes(remoteUI.host)) {
+      let preferred = '';
+      try { preferred = localStorage.getItem('mocap.remoteHost') || ''; } catch {}
+      remoteUI.host = hosts.includes(preferred) ? preferred : (pairing.host || hosts[0] || '');
+    }
+    const picked = (pairing.urls || []).find((u) => u.host === remoteUI.host);
+    const selectedUrl = (picked && picked.url) || pairing.url;
+    if (urlInput && urlInput.value !== selectedUrl) urlInput.value = selectedUrl;
+    const qrSrc = remoteUI.host && remoteUI.host !== pairing.host
+      ? (remoteUI.qrByHost[remoteUI.host] || '')
+      : pairing.qrDataUrl;
+    hasQr = !!qrSrc;
+    if (qr && qrSrc && qr.getAttribute('src') !== qrSrc) qr.src = qrSrc;
+    else if (qr && !qrSrc) qr.removeAttribute('src');
+    if (copyBtn) copyBtn.disabled = !selectedUrl;
+    if (hostRow && hostSelect) {
+      const many = hosts.length > 1;
+      hostRow.classList.toggle('hidden', !many);
+      if (many) {
+        const sig = hosts.join('|');
+        if (hostSelect.dataset.sig !== sig) {
+          hostSelect.dataset.sig = sig;
+          hostSelect.textContent = '';
+          for (const h of hosts) {
+            const opt = document.createElement('option');
+            opt.value = h;
+            opt.textContent = `${h}（${pairing.url.includes(`//${h}:`) ? '当前推荐' : '备用网卡'}）`;
+            hostSelect.appendChild(opt);
+          }
+        }
+        if (hostSelect.value !== remoteUI.host) hostSelect.value = remoteUI.host;
+      }
+    }
+    if (!qrSrc && remoteUI.host && remoteUI.host !== pairing.host) void ensureRemoteHostQr(remoteUI.host);
   } else {
     if (qr) qr.removeAttribute('src');
     if (urlInput) urlInput.value = '';
     if (copyBtn) copyBtn.disabled = true;
+    if (hostRow) hostRow.classList.add('hidden');
+    remoteUI.host = '';
+    remoteUI.qrByHost = {};
   }
   if (wrap) {
-    wrap.classList.toggle('is-loading', !pairing || !pairing.qrDataUrl);
+    wrap.classList.toggle('is-loading', !pairing || !hasQr);
     wrap.classList.toggle('is-connected', st === REMOTE_CAMERA_STATES.CONNECTED);
   }
   let text = '正在准备配对…';
@@ -1031,9 +1093,32 @@ function renderRemoteModal() {
   if (retry) retry.disabled = st === REMOTE_CAMERA_STATES.CONNECTING;
 }
 
+async function ensureRemoteHostQr(host) {
+  const pairing = remoteUI.pairing;
+  if (!pairing || !host || host === pairing.host) return;
+  if (remoteUI.qrByHost[host] || remoteUI.qrFetching === host) return;
+  const entry = (pairing.urls || []).find((u) => u.host === host);
+  if (!entry || !entry.url) return;
+  remoteUI.qrFetching = host;
+  try {
+    const res = await fetch(`/remote-qr?url=${encodeURIComponent(entry.url)}&format=json`, { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    const dataUrl = data && (data.dataUrl || data.qrDataUrl);
+    if (dataUrl) remoteUI.qrByHost[host] = dataUrl;
+  } catch {}
+  if (remoteUI.qrFetching === host) remoteUI.qrFetching = '';
+  if (remoteUI.modalOpen) renderRemoteModal();
+}
+
 function onRemoteState(nextState, detail) {
   remoteUI.state = nextState;
-  if (detail && detail.pairing) remoteUI.pairing = detail.pairing;
+  if (detail && detail.pairing) {
+    if (remoteUI.pairing !== detail.pairing) {
+      remoteUI.qrByHost = {};
+      remoteUI.host = '';
+    }
+    remoteUI.pairing = detail.pairing;
+  }
   clearTimeout(remoteUI.hideTimer);
   if (nextState === REMOTE_CAMERA_STATES.WAITING) {
     remoteUI.error = '';
@@ -1090,6 +1175,8 @@ async function beginRemotePairing(force = false) {
   try {
     const pairing = await inst.startPairing();
     remoteUI.pairing = pairing;
+    remoteUI.qrByHost = {};
+    remoteUI.host = '';
     remoteUI.state = inst.state;
     if (remoteUI.modalOpen) renderRemoteModal();
     if (remoteUI.state === REMOTE_CAMERA_STATES.WAITING) setCameraStatus('手机无线摄像头：等待手机扫码连接');
@@ -1180,6 +1267,14 @@ function initRemoteUI() {
   if (copy) copy.addEventListener('click', () => { void copyRemoteUrl(); });
   const url = $('remoteUrl');
   if (url) url.addEventListener('focus', () => url.select());
+  const hostSelect = $('remoteHostSelect');
+  if (hostSelect) {
+    hostSelect.addEventListener('change', () => {
+      remoteUI.host = hostSelect.value;
+      try { localStorage.setItem('mocap.remoteHost', remoteUI.host); } catch {}
+      renderRemoteModal();
+    });
+  }
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && remoteUI.modalOpen) {
       hideRemoteModal();
@@ -2151,8 +2246,8 @@ function gestureHandSide(hand) {
 function resolveGestureAction(kind, dir, hand) {
   const presetId = state.gesturePreset;
   if (!GESTURE_PRESETS[presetId] || presetId === 'off') return null;
-  // 空气鼠标 / 指向模式只负责光标与点击，不做滑动翻页或头部翻页
-  if (presetId === 'mouse' || presetId === 'pointer') return null;
+  // 空气鼠标 / 指向 / 系统 / 影音模式只负责各自动作，不做滑动翻页或头部翻页
+  if (presetId === 'mouse' || presetId === 'pointer' || presetId === 'system' || presetId === 'media') return null;
   if (kind === 'head') {
     // 头部默认只驱动模型；只有显式打开“头部翻页”开关才切页
     return state.headSwipe ? { type: 'page', dir } : null;
@@ -2339,8 +2434,37 @@ function pointerHandScreen(hand) {
   const tip = hand && hand.landmarks && hand.landmarks[8];
   if (!tip) return null;
   const sp = screenPoint(tip.x, tip.y, hand);
-  if (sp.x < 0 || sp.x > 1 || sp.y < 0 || sp.y > 1) return null;
+  if (state.pointerReach) {
+    // 边缘扩展：手在画面内即可把光标推到屏幕边缘，不必贴到摄像头最边上
+    sp.x = expandPointerAxis(sp.x);
+    sp.y = expandPointerAxis(sp.y);
+  } else if (sp.x < 0 || sp.x > 1 || sp.y < 0 || sp.y > 1) return null;
   return sp;
+}
+
+// 测试 / 调试：生成一个食指尖正好落在屏幕 (clientX, clientY) 的合成手（含镜像与边缘扩展逆映射）
+function pointerHandAt(clientX, clientY, pinch = 0.9, overrides = {}) {
+  const L = videoLayout();
+  let sx = clamp(clientX / cssSize.w, 0, 1);
+  const sy = clamp(clientY / cssSize.h, 0, 1);
+  if (state.mirror) sx = 1 - sx;
+  let nx = (sx * L.W - L.ox) / L.dw;
+  let ny = (sy * L.H - L.oy) / L.dh;
+  if (state.pointerReach) {
+    nx = unexpandPointerAxis(clamp(nx, 0, 1));
+    ny = unexpandPointerAxis(clamp(ny, 0, 1));
+  }
+  const pointing = pinch >= 0.4;
+  const tip = { x: nx, y: ny, z: 0 };
+  return {
+    key: 'Right0', source: 'mediapipe', handedness: 'Right',
+    gesture: pointing ? 'Pointing_Up' : 'None', gestureScore: 0.9,
+    landmarks: Array.from({ length: 21 }, () => ({ ...tip })),
+    palm: { x: nx, y: ny }, vel: { x: 0, y: 0 }, pinch, openness: pointing ? 0.7 : 0.3,
+    fingerCount: pointing ? 1 : 0, longCount: pointing ? 1 : 0,
+    fingerStates: { index: pointing, middle: false, ring: false, pinky: !pointing, thumb: pinch < 0.5 },
+    ...overrides,
+  };
 }
 
 function clearPointerHover(slot) {
@@ -2489,10 +2613,9 @@ function overlayWire() {
   return true;
 }
 
-// 「指向」预设是否走系统级：必须显式开启“系统级指向”（默认关闭，应用内指向 + 悬停单击更跟手），
-// 并且有本地桥 + 全局指向环；否则一律走应用内双光标（不移动系统光标）。
+// 系统级指向只在“系统”预设下启用；需要本地桥 + 全局指向环，否则回退应用内双手指向。
 function pointerGlobalMode() {
-  if (!state.systemPointer) return false;
+  if (state.gesturePreset !== 'system') return false;
   if (!state.globalRing || !bridge.connected) return false;
   if (navigator.webdriver || params.get('bridgeDry') === '1') return overlayTesting() || params.get('pointerGlobal') === '1';
   return true;
@@ -2500,9 +2623,8 @@ function pointerGlobalMode() {
 
 function overlayShouldShow() {
   if (!overlayWire() || state.obs) return false;
-  if (state.gesturePreset !== 'mouse' && state.gesturePreset !== 'pointer') return false;
-  // 应用内指向（默认）不显示系统悬浮圆环；只有系统级指向或空气鼠标才显示
-  if (state.gesturePreset === 'pointer' && !pointerGlobalMode()) return false;
+  if (state.gesturePreset === 'system') return pointerGlobalMode() && (!!state.tracking || overlayTesting());
+  if (state.gesturePreset !== 'mouse') return false;
   return !!state.tracking || overlayTesting();
 }
 
@@ -2527,7 +2649,7 @@ function overlayPush(force = false) {
   }
   const now = performance.now();
   ringOverlay.visible = true;
-  ringOverlay.style = state.gesturePreset === 'pointer' ? 'pointer' : 'mouse';
+  ringOverlay.style = state.gesturePreset === 'system' ? 'pointer' : 'mouse';
   ringOverlay.moving = now - ringOverlay.lastMoveAt < 140;
   if (!force && now - ringOverlay.lastSentAt < OVERLAY_PUSH_INTERVAL_MS) return;
   ringOverlay.lastSentAt = now;
@@ -2562,41 +2684,39 @@ function overlayClick() {
 function syncGlobalRingUI() {
   const el = $('globalRingToggle');
   if (el) el.checked = !!state.globalRing;
-  const sysEl = $('systemPointerToggle');
-  if (sysEl) sysEl.checked = !!state.systemPointer;
+  const reachEl = $('pointerReachToggle');
+  if (reachEl) reachEl.checked = !!state.pointerReach;
   const hint = $('ringStatus');
   if (!hint) return;
   if (state.gesturePreset === 'pointer') {
-    if (!state.systemPointer) hint.textContent = '当前为应用内指向（悬停 / 捏合单击，不移动系统光标，更跟手）；需要跨程序时开启“系统级指向”';
-    else if (!state.globalRing) hint.textContent = '系统级指向已开启，但全局指向环关闭：指向仍只在本应用内';
-    else if (!bridge.connected) hint.textContent = '系统级指向需要本地桥 + Python 悬浮层；当前回退为应用内指向';
-    else hint.textContent = '系统级指向已开启：食指尖驱动系统鼠标 + 全局圆环，页面隐藏 / 最小化后仍可点击其他程序';
+    hint.textContent = state.pointerReach
+      ? '当前为双手应用内指向（悬停 / 捏合单击，不移动系统光标）；边缘扩展已开：手不必到画面最边也能点到屏幕边缘'
+      : '当前为双手应用内指向（悬停 / 捏合单击，不移动系统光标）；边缘扩展已关：手需更靠近画面边缘才能点到屏幕边缘';
+  } else if (state.gesturePreset === 'system') {
+    if (!state.globalRing) hint.textContent = '系统指向已选，但全局指向环关闭：回退为应用内双手指向';
+    else if (!bridge.connected) hint.textContent = '系统指向需要本地桥 + Python 悬浮层；当前回退为应用内双手指向';
+    else hint.textContent = '系统指向已开启：食指尖驱动系统鼠标 + 全局圆环，页面隐藏 / 最小化后仍可点击其他程序（单系统光标，双手谁移动 / 捏合谁接管）';
   } else if (state.gesturePreset === 'mouse') {
     if (!state.globalRing) hint.textContent = '空气鼠标已开启；全局指向环关闭：仍会驱动系统鼠标，但不显示屏幕悬浮圆环';
     else if (!bridge.connected) hint.textContent = '空气鼠标需要本地桥；当前桥未连接';
     else hint.textContent = '空气鼠标 + 全局指向环已开启：系统鼠标在整块屏幕跟随，页面隐藏 / 最小化后仍可见';
   } else {
-    hint.textContent = '当前预设不使用指向 / 鼠标；切到“指向”或“鼠标”后生效';
+    hint.textContent = '当前预设不使用指向 / 鼠标；切到“指向”“系统”或“鼠标”后生效';
   }
 }
 
-function setSystemPointer(on) {
-  state.systemPointer = !!on;
-  try { localStorage.setItem('mocap.systemPointer', on ? '1' : '0'); } catch {}
+function setPointerReach(on) {
+  state.pointerReach = !!on;
+  try { localStorage.setItem('mocap.pointerReach', on ? '1' : '0'); } catch {}
   resetPointerGlobalState();
   pointerGlobal.active = false;
   hidePointerInteraction();
   overlayHide();
   resetSystemMouse();
   syncGlobalRingUI();
-  if (on && state.gesturePreset === 'pointer' && state.globalRing && bridge.connected) {
-    bridgeSendMouse({ action: 'warm' });
-  }
   setStatus(on
-    ? (state.gesturePreset === 'pointer'
-      ? '系统级指向：开（系统鼠标 + 全局圆环；可跨程序）'
-      : '系统级指向已开启：切到“指向”预设后生效')
-    : '系统级指向：关（应用内指向 + 悬停单击，不移动系统光标）');
+    ? '指向边缘扩展：开（手在画面内即可点到屏幕边缘）'
+    : '指向边缘扩展：关（按摄像头原始画面 1:1 映射）');
 }
 
 function setGlobalRing(on) {
@@ -2610,16 +2730,18 @@ function setGlobalRing(on) {
     resetSystemMouse();
   } else {
     if (state.gesturePreset === 'mouse' || pointerGlobalMode()) hidePointerInteraction();
-    if ((state.gesturePreset === 'mouse' || (state.gesturePreset === 'pointer' && state.systemPointer)) && bridge.connected) {
+    if ((state.gesturePreset === 'mouse' || state.gesturePreset === 'system') && bridge.connected) {
       bridgeSendMouse({ action: 'warm' });
     }
   }
   syncGlobalRingUI();
   setStatus(on
-    ? (state.gesturePreset === 'pointer' && !state.systemPointer
-      ? '全局指向环已开启；当前“指向”仍为应用内模式（需同时开启“系统级指向”才会显示圆环）'
-      : '全局指向环：开（鼠标 / 系统级指向时屏幕跟随，页面隐藏仍可见）')
-    : '全局指向环：关（指向仅应用内双光标）');
+    ? (state.gesturePreset === 'system'
+      ? '全局指向环：开（系统指向时屏幕跟随，页面隐藏仍可见）'
+      : state.gesturePreset === 'mouse'
+        ? '全局指向环：开（空气鼠标时屏幕跟随，页面隐藏仍可见）'
+        : '全局指向环已开启；当前预设不使用系统悬浮圆环')
+    : '全局指向环：关（系统指向会回退为应用内双手指向）');
 }
 
 function clearPointerGlobalHover() {
@@ -2684,7 +2806,7 @@ function updatePointerGlobal(now) {
   const cands = [];
   for (const hand of hands) {
     const key = String(hand.key);
-    const sp = handScreenTip(hand);
+    const sp = handScreenTip(hand, true);
     const prev = pointerGlobal.tips.get(key);
     let motion = 0;
     if (sp && prev) motion = Math.hypot((sp.x - prev.x) * cssSize.w, (sp.y - prev.y) * cssSize.h);
@@ -2901,11 +3023,14 @@ document.addEventListener('visibilitychange', () => {
 // 单击 / 双击：按下后松开 = 单击；系统双击窗口内再次按下 = 双击。按下前把光标吸附到上一次
 // 点击位置（<= 约 64px 漂移），解决隔空点击时手抖让 Windows 不认双击的问题；20ms 稳定窗口
 // 过滤捏合抖动，按下后约 13px 死区避免单击变拖动或一次捏合产生多次点击。
-function handScreenTip(hand) {
+function handScreenTip(hand, expand = false) {
   const tip = hand && hand.landmarks && hand.landmarks[8];
   if (!tip) return null;
   const sp = screenPoint(tip.x, tip.y, hand);
-  if (sp.x < 0 || sp.x > 1 || sp.y < 0 || sp.y > 1) return null;
+  if (expand && state.pointerReach) {
+    sp.x = expandPointerAxis(sp.x);
+    sp.y = expandPointerAxis(sp.y);
+  } else if (sp.x < 0 || sp.x > 1 || sp.y < 0 || sp.y > 1) return null;
   return sp;
 }
 
@@ -3090,15 +3215,74 @@ function updateSystemMouse(now) {
   }
 }
 
+function fireMediaAction(map, gesture, now) {
+  const dryRun = params.get('bridgeDry') === '1';
+  const payload = { type: 'system', action: map.action, dryRun };
+  if (map.action === 'media') payload.command = map.command;
+  if (map.action === 'volume') payload.direction = map.direction;
+  let ok = false;
+  if (bridge.connected && bridge.ws && bridge.ws.readyState === 1) {
+    try { bridge.ws.send(JSON.stringify(payload)); ok = true; } catch {}
+  }
+  mediaPreset.log.push({
+    gesture, action: map.action, command: map.command || '', direction: map.direction || '',
+    label: map.label, ok, dryRun, at: Math.round(now),
+  });
+  if (mediaPreset.log.length > 20) mediaPreset.log.shift();
+  if (ok) {
+    showBriefToast('影音', map.label, dryRun ? '测试模式' : '已发送');
+    setStatus(`影音：${map.label}${dryRun ? '（测试模式，不实际执行）' : ''}`, 'ok');
+  } else {
+    showBriefToast('影音', map.label, '本地桥未连接');
+    setStatus('影音控制需要本地桥连接', 'error');
+  }
+}
+
+// 影音预设：同一手势稳定约 0.2 秒触发一次；手移开 / 换手势后重新武装，按住不会连续触发
+function updateMediaPreset(now) {
+  let best = null;
+  for (const h of activeHands || []) {
+    const g = h && h.gesture;
+    if (!g || g === 'None') continue;
+    const score = Number(h.gestureScore) || 0;
+    if (score < 0.55) continue;
+    if (!best || score > best.score) best = { g, score };
+  }
+  const map = best ? MEDIA_GESTURE_ACTIONS[best.g] : null;
+  if (!map) {
+    mediaPreset.candidate = '';
+    mediaPreset.since = 0;
+    mediaPreset.lastGesture = '';
+    return;
+  }
+  if (mediaPreset.candidate !== best.g) {
+    mediaPreset.candidate = best.g;
+    mediaPreset.since = now;
+    return;
+  }
+  if (now - mediaPreset.since < 180 || mediaPreset.lastGesture === best.g) return;
+  mediaPreset.lastGesture = best.g;
+  mediaPreset.lastAt = now;
+  fireMediaAction(map, best.g, now);
+}
+
 function processControls(now) {
   if (state.gesturePreset === 'off') return;
   if (state.gesturePreset === 'pointer') {
+    updatePointerInteraction(now);
+    return;
+  }
+  if (state.gesturePreset === 'system') {
     if (pointerGlobalMode()) updatePointerGlobal(now);
     else updatePointerInteraction(now);
     return;
   }
   if (state.gesturePreset === 'mouse') {
     updateSystemMouse(now);
+    return;
+  }
+  if (state.gesturePreset === 'media') {
+    updateMediaPreset(now);
     return;
   }
   detectHandSwipe(now);
@@ -3827,8 +4011,12 @@ window.__demo = {
       wire: overlayWire(),
       shouldShow: overlayShouldShow(),
       globalPointer: pointerGlobalMode(),
-      systemPointer: !!state.systemPointer,
-      pointerMode: state.gesturePreset === 'pointer' ? (pointerGlobalMode() ? 'system' : 'app') : 'none',
+      pointerReach: { enabled: !!state.pointerReach, margin: POINTER_REACH_MARGIN },
+      pointerMode: state.gesturePreset === 'pointer'
+        ? 'app'
+        : state.gesturePreset === 'system'
+          ? (pointerGlobalMode() ? 'system' : 'app')
+          : state.gesturePreset === 'mouse' ? 'system' : 'none',
       appCursors: pointerSlots.map((s) => ({
         shown: !!s.shown,
         hover: s.hover ? (s.hover.id || s.hover.dataset?.preset || s.hover.className || 'target') : null,
@@ -3849,7 +4037,9 @@ window.__demo = {
     };
   },
   setGlobalRing,
-  setSystemPointer,
+  setPointerReach,
+  pointerHandAt,
+  get media() { return { log: mediaPreset.log.map((e) => ({ ...e })), last: mediaPreset.log.length ? { ...mediaPreset.log[mediaPreset.log.length - 1] } : null }; },
   get workerTrack() { return trackPumpActive; },
   get live2d() { return { ready: !!live2dView, loaded: live2dLoaded, instance: live2dView }; },
   get particles() { return { loaded: !!particleLib, loading: !!particleLoadPromise, state: particleLib ? particleLib.state : null, effects: particleLib ? particleLib.effects : [] }; },
@@ -3873,6 +4063,12 @@ window.__demo = {
       pairing: remoteUI.pairing ? {
         url: remoteUI.pairing.url, host: remoteUI.pairing.host, hosts: remoteUI.pairing.hosts,
         hasQr: !!remoteUI.pairing.qrDataUrl, httpsPort: remoteUI.pairing.httpsPort,
+        selectedHost: remoteUI.host,
+        selectedUrl: (() => {
+          const picked = (remoteUI.pairing.urls || []).find((u) => u.host === remoteUI.host);
+          return (picked && picked.url) || remoteUI.pairing.url;
+        })(),
+        otherQrReady: Object.keys(remoteUI.qrByHost || {}),
       } : null,
       selected: remoteIsSelected(),
       label: REMOTE_CAMERA_LABEL,

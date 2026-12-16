@@ -35,7 +35,9 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
 
 - UI / 交互：`app.mjs`、`sidebar.mjs`、`control.mjs`、`gesture-presets.mjs`、
   `interaction-defaults.mjs`、`click-quality.mjs`、`two-hand.mjs`、`background-mouse.mjs`、
-  `pointer.mjs`、`mouse-os.mjs`
+  `pointer.mjs`、`mouse-os.mjs`、`media-preset.mjs`
+  （默认预设为双手应用内指向；`interaction-defaults` 覆盖双手双光标、悬停 / 捏合、边缘扩展、
+  “系统”/“鼠标”切换与旧预设迁移；`pointer` 覆盖右侧边缘按钮可达；`media-preset` 覆盖影音手势 → 媒体 / 音量 dry-run 与按住不连发）
 - 摄像头 / 模型：`camera-select.mjs`、`camera-pages.mjs`、`real-swipe.mjs`、`features.mjs`、
   `multiface.mjs`
 - Live2D：`live2d.mjs`、`live2d-follow.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
@@ -43,14 +45,15 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   Shizuku 各做 8 秒真实跟随并断言 `followed:true`；需要 `test/assets/face1.y4m` 与
   `test/assets/live2d/{haru,shizuku}`，私有模型不在测试中引用）
 - 输出 / 服务：`output.mjs`、`cache.mjs`、`bridge-auto.mjs`、`bridge-gestures.mjs`
-- 全局指向 / 悬浮圆环：`global-pointer.mjs`（`overlay=1` + `bridgeDry=1` 驱动系统级指向状态机，
+- 全局指向 / 悬浮圆环：`global-pointer.mjs`（`preset=system` + `overlay=1` + `bridgeDry=1` 驱动系统指向状态机，
   不移动真实光标、不弹悬浮窗；真实悬浮窗由 `scripts/pointer_overlay.py` 与 bridge 单独验证）
 - 手机无线摄像头：`remote-camera.mjs`（服务 / HTTPS / 二维码 / 信令 / WebRTC / 前后摄 / 断线 /
   超时 / 降级，需 4173 + 4174 服务与假摄像头 `hand2.y4m`）、`remote-ui.mjs`（真实 UI 流程：
-  选择 → 配对弹窗 → 手机页 → 开始捕捉 → 手机断开 → 取消）
+  选择 → 配对弹窗 → 多网卡切换 → 手机页 → 开始捕捉 → 手机断开 → 取消）、`remote-mdns.mjs`
+  （用连接本机局域网 IP 的 WSS 客户端验证手机 / 电脑 `.local` mDNS 候选重写为局域网 IP；无 LAN IPv4 时自动跳过）
 - 无障碍沟通：`accessibility.mjs`（命令解析 / 离线翻译 / 手部与口型特征 kNN / 内置手势与口型音节单测；浏览器端
-  内置词卡与基础手势 / 口型音节识别、自定义词优先、合成手 / 脸录入词库、离线互译、语音命令经桥 dry-run、
-  真实假摄像头开启 / 关闭与预设恢复；需要 `test/assets/fusion.y4m` 与 4173 + 8765 服务）、`voice-sidecar.mjs`（SAPI 离线语音：
+  内置 7 个手势词 + 40 常用词卡、数字兜底、大字模式、自定义词优先、合成手 / 脸录入词库、离线互译、
+  语音命令经桥 dry-run、真实假摄像头开启 / 关闭与预设恢复；需要 `test/assets/fusion.y4m` 与 4173 + 8765 服务）、`voice-sidecar.mjs`（SAPI 离线语音：
   用 TTS 生成临时 WAV 测试 `voice_listen.ps1`，不需要麦克风）、`voice-actions.mjs`（桥的
   `voice` / `system` 协议 dry-run：不真的打开应用 / 锁屏 / 输入）
 - 响应 / 内存：`latency.mjs`（融合模式面部每 2 帧抽样、空气鼠标一步跟随残差、2× DPI 下叠加层

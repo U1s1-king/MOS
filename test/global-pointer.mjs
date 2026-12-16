@@ -13,7 +13,7 @@ page.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('INFO
 
 // bridgeDry=1：桥保持连接但鼠标只走 dry-run；overlay=1 + pointerGlobal=1：测试系统级指向逻辑与圆环状态，
 // 但不真正弹出全局悬浮窗、不移动真实光标（真实悬浮窗由 bridge + scripts/pointer_overlay.py 另行验证）。
-await page.goto(BASE + '/?autostart=1&preset=pointer&bridge=1&bridgeDry=1&overlay=1&pointerGlobal=1', { waitUntil: 'domcontentloaded' });
+await page.goto(BASE + '/?autostart=1&preset=system&bridge=1&bridgeDry=1&overlay=1&pointerGlobal=1', { waitUntil: 'domcontentloaded' });
 await page.waitForFunction('window.__ready === true');
 await page.waitForFunction('window.__demo.bridge.connected === true', { timeout: 15000 });
 await sleep(400);
@@ -22,12 +22,8 @@ const mode = await page.evaluate(() => ({
   overlay: window.__demo.overlay,
   preset: window.__demo.state.gesturePreset,
   ringToggle: document.getElementById('globalRingToggle')?.checked,
-  systemPointer: window.__demo.state.systemPointer,
-  systemPointerToggle: document.getElementById('systemPointerToggle')?.checked,
 }));
-assert.equal(mode.preset, 'pointer');
-assert.equal(mode.systemPointer, true);
-assert.equal(mode.systemPointerToggle, true);
+assert.equal(mode.preset, 'system');
 assert.equal(mode.overlay.pointerMode, 'system');
 assert.equal(mode.overlay.enabled, true);
 assert.equal(mode.overlay.wire, true);
@@ -37,27 +33,7 @@ assert.equal(mode.ringToggle, true);
 assert.equal(mode.overlay.state.style, 'pointer');
 
 await page.evaluate(() => {
-  window.__pointerHand = (clientX, clientY, pinch) => {
-    const W = window.innerWidth;
-    const H = window.innerHeight;
-    const vw = 16, vh = 9;
-    const scale = Math.max(W / vw, H / vh);
-    const dw = vw * scale, dh = vh * scale;
-    const ox = (W - dw) / 2, oy = (H - dh) / 2;
-    let sx = clientX / W;
-    const sy = clientY / H;
-    if (window.__demo.state.mirror) sx = 1 - sx;
-    const nx = (sx * W - ox) / dw;
-    const ny = (sy * H - oy) / dh;
-    const lm = (x, y) => ({ x, y, z: 0 });
-    return {
-      key: 'Right0', source: 'mediapipe', handedness: 'Right', gesture: 'Pointing_Up', gestureScore: 0.9,
-      landmarks: Array.from({ length: 21 }, () => lm(nx, ny)),
-      palm: { x: nx, y: ny }, vel: { x: 0, y: 0 }, pinch, openness: 0.6,
-      fingerCount: 1, longCount: 1,
-      fingerStates: { index: true, middle: false, ring: false, pinky: false, thumb: pinch < 0.4 },
-    };
-  };
+  window.__pointerHand = (clientX, clientY, pinch) => window.__demo.pointerHandAt(clientX, clientY, pinch);
   window.__targetCenter = (index) => {
     const el = document.querySelector(`.page-dot[data-page="${index}"]`);
     const r = el.getBoundingClientRect();

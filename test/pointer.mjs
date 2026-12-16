@@ -17,32 +17,12 @@ const presetUi = await page.evaluate(() => ({
   count: document.querySelectorAll('#gesturePresets button').length,
   active: document.querySelector('#gesturePresets button.active')?.dataset.preset,
 }));
-assert.deepEqual(presetUi, { count: 6, active: 'pointer' });
+assert.deepEqual(presetUi, { count: 8, active: 'pointer' });
 
 await page.evaluate(() => {
   window.__demo.state.mode = 'hand';
-  window.__pointerHand = (clientX, clientY, pinch) => {
-    const W = window.innerWidth;
-    const H = window.innerHeight;
-    // 没开摄像头时 videoLayout 按 16:9 兜底；这里把屏幕坐标反算成摄像头归一化坐标
-    const vw = 16, vh = 9;
-    const scale = Math.max(W / vw, H / vh);
-    const dw = vw * scale, dh = vh * scale;
-    const ox = (W - dw) / 2, oy = (H - dh) / 2;
-    let sx = clientX / W;
-    const sy = clientY / H;
-    if (window.__demo.state.mirror) sx = 1 - sx;
-    const nx = (sx * W - ox) / dw;
-    const ny = (sy * H - oy) / dh;
-    const landmark = (x, y) => ({ x, y, z: 0 });
-    return {
-      key: 'Right0', source: 'mediapipe', handedness: 'Right', gesture: 'Pointing_Up', gestureScore: 0.9,
-      landmarks: Array.from({ length: 21 }, (_, i) => (i === 8 ? landmark(nx, ny) : landmark(nx, ny))),
-      palm: { x: nx, y: ny }, vel: { x: 0, y: 0 }, pinch, openness: 0.6,
-      fingerCount: 1, longCount: 1,
-      fingerStates: { index: true, middle: false, ring: false, pinky: false, thumb: pinch < 0.4 },
-    };
-  };
+  // 由页面提供逆映射（含镜像 + 边缘扩展），测试与真实指向共用同一套坐标映射
+  window.__pointerHand = (clientX, clientY, pinch) => window.__demo.pointerHandAt(clientX, clientY, pinch);
   window.__targetCenter = (index) => {
     const el = document.querySelector(`.page-dot[data-page="${index}"]`);
     const r = el.getBoundingClientRect();
@@ -93,6 +73,28 @@ await page.evaluate((base) => {
 }, t0);
 await sleep(300);
 assert.equal(await page.evaluate(() => window.__demo.page), 0);
+
+// 2.5) 边缘扩展：右侧靠近屏幕边缘的按钮，手在摄像头画面内（归一化 < 0.9）即可悬停到
+const edge = await page.evaluate(() => {
+  const el = document.getElementById('cameraRefresh');
+  const r = el.getBoundingClientRect();
+  const t = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  const h = window.__demo.pointerHandAt(t.x, t.y, 0.9);
+  const tip = h.landmarks[8];
+  window.__demo.hands = [h];
+  window.__demo.testControls(performance.now());
+  return {
+    t, nx: +tip.x.toFixed(3), ny: +tip.y.toFixed(3),
+    screenX: +(t.x / innerWidth).toFixed(3),
+    reach: window.__demo.overlay.pointerReach,
+    hover: el.classList.contains('pointer-hover'),
+  };
+});
+assert.equal(edge.reach.enabled, true, '默认应开启指向边缘扩展');
+assert.equal(edge.reach.margin, 0.12);
+assert.ok(edge.screenX > 0.8, `测试目标应在屏幕右侧：${JSON.stringify(edge)}`);
+assert.ok(edge.nx < 0.9, `屏幕右侧目标对应的手部归一化坐标应落在摄像头画面内：${JSON.stringify(edge)}`);
+assert.equal(edge.hover, true, '边缘扩展应让手无需贴到画面最边也能悬停右侧按钮');
 
 // 3) 切换回标准预设后，指向光标应隐藏
 await page.evaluate(() => window.__demo.setGesturePreset('standard'));

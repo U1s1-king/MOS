@@ -344,15 +344,20 @@ export const BUILTIN_WORDS = [
   '你好', '谢谢', '请', '不', '好', '是', '不是', '我', '你', '要',
   '帮助', '需要帮助', '听不见', '不会说话', '听不懂', '请稍等', '写字', '慢一点',
   '医院', '洗手间', '水', '吃饭', '家', '再见', '多少钱', '哪里', '什么', '朋友',
+  '请帮我叫救护车', '请帮我报警', '我迷路了', '我需要翻译', '请找会手语的人', '请说慢一点',
+  '请再说一遍', '谢谢你的帮助', '我要去机场', '我要去火车站', '请帮我叫出租车', '我可以写字',
 ];
 
 /** 内置基础手势 → 词；手势分数不足或不是标准手型时返回空串。 */
 export function builtinSignWord(hand) {
   if (!hand) return '';
   const info = BUILTIN_SIGN_GESTURES[hand.gesture];
-  if (!info) return '';
-  if (typeof hand.gestureScore === 'number' && hand.gestureScore < 0.55) return '';
-  return info.word;
+  const score = typeof hand.gestureScore === 'number' ? hand.gestureScore : 1;
+  if (info && score >= 0.55) return info.word;
+  // 非标准 / 低置信度手型：按伸出指数兜底（1 指=一 … 5 指=五），补充数字沟通
+  const n = Number(hand.fingerCount);
+  if (Number.isInteger(n) && n >= 1 && n <= 5) return ['一', '二', '三', '四', '五'][n - 1];
+  return '';
 }
 
 /** 内置口型音节：根据嘴型提示映射到 啊/哦/呃/衣/呣；静息闭唇（未压唇）不触发。 */
@@ -467,6 +472,9 @@ export function initAccessibility(host) {
     translateSeq: 0,
     savedPreset: null,
     captureStartedByA11y: false,
+    largeText: (() => {
+      try { return localStorage.getItem('mocap.a11y.largeText') === '1'; } catch { return false; }
+    })(),
     timer: 0,
     translateTimer: 0,
     sign: {
@@ -524,7 +532,10 @@ export function initAccessibility(host) {
           <h2 id="a11yTitle">无障碍沟通</h2>
           <p>手语 / 口型 / 语音 → 文字 → 翻译；语音还能直接操控电脑。数据尽量留在本机。</p>
         </div>
-        <button class="a11y-close" id="a11yClose" type="button" aria-label="关闭无障碍沟通" title="关闭（Esc）">×</button>
+        <div class="a11y-head-actions">
+          <button class="a11y-large-btn" id="a11yLargeToggle" type="button" aria-pressed="false" title="大字模式：放大文字与按钮，适合低视力 / 远距离阅读">大字</button>
+          <button class="a11y-close" id="a11yClose" type="button" aria-label="关闭无障碍沟通" title="关闭（Esc）">×</button>
+        </div>
       </header>
       <nav class="a11y-tabs" role="tablist" aria-label="无障碍功能">
         <button class="a11y-tab is-active" data-a11y-tab="sign" role="tab" aria-selected="true" type="button">手语</button>
@@ -540,11 +551,11 @@ export function initAccessibility(host) {
               <span class="a11y-badge" id="a11ySignCapBadge">摄像头未开启</span>
             </div>
             <details class="a11y-builtin" open>
-              <summary>内置手语词库 <span class="a11y-meta">7 个基础手势词 · 28 个常用词 · 无需训练</span></summary>
+              <summary>内置手语词库 <span class="a11y-meta">7 个基础手势词 · ${BUILTIN_WORDS.length} 个常用词 · 无需训练</span></summary>
               <label class="a11y-check"><input type="checkbox" id="a11ySignBuiltinRecog" checked /><span>启用内置手势识别（标准手型 → 常用词；你训练的自定义词优先）</span></label>
               <div class="a11y-chips">${signGestureChips}</div>
               <div class="a11y-builtin-words"><b>常用词</b><div class="a11y-chips">${commonWordChips}</div></div>
-              <p class="a11y-note">内置手势是 MediaPipe 标准手型与词语的沟通约定（握拳=不、张掌=请、食指=你、剪刀手=二、拇指上=好、拇指下=不好、我爱你=谢谢），不是 CSL / ASL 标准手语；句子级通用手语翻译需接入 Geo-Sign 等模型，见 <code>docs/ACCESSIBILITY.md</code>。点词卡可直接追加到右侧文字。</p>
+              <p class="a11y-note">内置手势是 MediaPipe 标准手型与词语的沟通约定（握拳=不、张掌=请、食指=你、剪刀手=二、拇指上=好、拇指下=不好、我爱你=谢谢）；其他手型按伸出指数兜底：1 指=一、2 指=二、3 指=三、4 指=四、5 指=五。它们不是 CSL / ASL 标准手语；句子级通用手语翻译需接入 Geo-Sign 等模型，见 <code>docs/ACCESSIBILITY.md</code>。点词卡可直接追加到右侧文字。</p>
             </details>
             <p class="a11y-note">自定义手语词（更准、更贴合你或家人）：录入常用词——保持动作约 1 秒，录 5 次；识别时自定义词优先于内置手势。开箱不内置通用 CSL / ASL 词库。</p>
             <div class="a11y-cap-row">
@@ -575,7 +586,7 @@ export function initAccessibility(host) {
               <span class="a11y-badge" id="a11yLipCapBadge">摄像头未开启</span>
             </div>
             <details class="a11y-builtin" open>
-              <summary>内置口型词库 <span class="a11y-meta">5 个口型音节 · 28 个常用词 · 无需训练</span></summary>
+              <summary>内置口型词库 <span class="a11y-meta">5 个口型音节 · ${BUILTIN_WORDS.length} 个常用词 · 无需训练</span></summary>
               <label class="a11y-check"><input type="checkbox" id="a11yLipBuiltinRecog" checked /><span>启用内置口型音节识别（大张=啊、圆唇=哦、微张=呃、扁唇=衣、闭唇压唇=呣；自定义口型词优先）</span></label>
               <div class="a11y-chips">${lipSyllableChips}</div>
               <div class="a11y-builtin-words"><b>常用词</b><div class="a11y-chips">${commonWordChips}</div></div>
@@ -687,6 +698,7 @@ export function initAccessibility(host) {
   const el = {
     card: rootEl.querySelector('.a11y-card'),
     close: $('a11yClose'), tabs: Array.from(rootEl.querySelectorAll('[data-a11y-tab]')),
+    largeToggle: $('a11yLargeToggle'),
     panes: Array.from(rootEl.querySelectorAll('[data-a11y-pane]')),
     signCam: $('a11ySignCam'), signRecog: $('a11ySignRecog'), signBadge: $('a11ySignCapBadge'), signDot: $('a11ySignDot'),
     signLive: $('a11ySignLive'), signCand: $('a11ySignCand'), signWord: $('a11ySignWord'), signRecord: $('a11ySignRecord'),
@@ -991,6 +1003,16 @@ export function initAccessibility(host) {
       return false;
     }
   }
+
+  function syncLargeText() {
+    rootEl.classList.toggle('a11y-large', !!state.largeText);
+    if (el.largeToggle) {
+      el.largeToggle.setAttribute('aria-pressed', state.largeText ? 'true' : 'false');
+      el.largeToggle.classList.toggle('is-on', !!state.largeText);
+      el.largeToggle.textContent = state.largeText ? '标准字' : '大字';
+      el.largeToggle.title = state.largeText ? '切回标准字号' : '大字模式：放大文字与按钮，适合低视力 / 远距离阅读';
+    }
+  }
   async function startRecording(tab) {
     if (state[tab].recording) return;
     const input = tab === 'sign' ? el.signWord : el.lipWord;
@@ -1171,6 +1193,7 @@ export function initAccessibility(host) {
     captureForTab('sign');
     captureForTab('lip');
     if (!state.sign.recog && !state.sign.recording) {
+      setText(el.signCand, '');
       const cap = currentCapture();
       if (!cap.camera || !hasModality(cap.mode, 'hand')) {
         setText(el.signLive, cap.camera ? '当前是面部捕捉；点“切换为手势捕捉”或“开始识别”' : '未开启摄像头：点“开启手势摄像头”，内置手势词可直接识别');
@@ -1180,6 +1203,7 @@ export function initAccessibility(host) {
       else setText(el.signLive, `手势已就绪（${state.sign.live.handCount} 只手）· 点“开始识别”`);
     }
     if (!state.lip.recog && !state.lip.recording) {
+      setText(el.lipCand, '');
       const cap = currentCapture();
       if (!cap.camera || !hasModality(cap.mode, 'face')) {
         setText(el.lipLive, cap.camera ? '当前是手势捕捉；点“切换为面部捕捉”或“开始识别”' : '未开启摄像头：点“开启面部摄像头”，内置口型音节可直接识别');
@@ -1552,6 +1576,12 @@ export function initAccessibility(host) {
   document.getElementById('a11yBtn')?.addEventListener('click', () => open('sign'));
   document.getElementById('a11yConsoleBtn')?.addEventListener('click', () => open('sign'));
   el.close?.addEventListener('click', close);
+  el.largeToggle?.addEventListener('click', () => {
+    state.largeText = !state.largeText;
+    try { localStorage.setItem('mocap.a11y.largeText', state.largeText ? '1' : '0'); } catch {}
+    syncLargeText();
+    setStatus(state.largeText ? '大字模式：已放大文字与按钮' : '已切回标准字号');
+  });
   modal.addEventListener('mousedown', (event) => { if (event.target === modal) close(); });
   modal.addEventListener('click', (event) => {
     const chip = event.target.closest('[data-a11y-add-text]');
@@ -1668,6 +1698,7 @@ export function initAccessibility(host) {
     ? '在线翻译开启：文本会发送到第三方翻译服务（MyMemory）；关闭后只使用本地短语库。翻译结果仅供参考。'
     : '离线模式：只使用内置短语库 / 词表，不上传文本。');
   syncTextCount();
+  syncLargeText();
   renderVocab('sign');
   renderVocab('lip');
   renderCommandLog();

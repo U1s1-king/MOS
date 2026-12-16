@@ -54,6 +54,31 @@ assert.equal(modal.chip, '手机无线摄像头（等待配对）');
 assert.ok(modal.hint.includes('自签名证书') || modal.hint.includes('证书'), '等待状态应提示自签名证书');
 await page.screenshot({ path: 'test/shots/109-remote-pairing.png' });
 
+// 多网卡：二维码下方显示地址切换；换地址时链接与二维码一起更新（单网卡时隐藏）
+const hostState = await page.evaluate(() => ({
+  hosts: window.__demo.remote.pairing.hosts,
+  rowHidden: document.getElementById('remoteHostRow').classList.contains('hidden'),
+  options: Array.from(document.querySelectorAll('#remoteHostSelect option')).map((o) => o.value),
+}));
+assert.equal(hostState.rowHidden, hostState.hosts.length <= 1, '只有多网卡时才显示地址切换');
+if (hostState.hosts.length > 1) {
+  const alt = hostState.hosts[hostState.hosts.length - 1];
+  await page.select('#remoteHostSelect', alt);
+  await page.waitForFunction((h) => window.__demo.remote.pairing.selectedHost === h && window.__demo.remote.pairing.otherQrReady.includes(h), { timeout: 8000 }, alt);
+  const switched = await page.evaluate((h) => ({
+    input: document.getElementById('remoteUrl').value,
+    selectedUrl: window.__demo.remote.pairing.selectedUrl,
+    qr: (document.getElementById('remoteQr').getAttribute('src') || '').startsWith('data:image/png;base64,'),
+    urlHasHost: document.getElementById('remoteUrl').value.includes('//' + h + ':'),
+  }), alt);
+  assert.equal(switched.input, switched.selectedUrl, '切换网卡后输入框应显示对应地址');
+  assert.equal(switched.urlHasHost, true, '切换后地址应包含所选网卡 IP');
+  assert.equal(switched.qr, true, '切换网卡后应重新生成对应二维码');
+  // 换回推荐地址，后续手机仍用主地址连接
+  await page.select('#remoteHostSelect', hostState.hosts[0]);
+  await page.waitForFunction((h) => window.__demo.remote.pairing.selectedHost === h, { timeout: 5000 }, hostState.hosts[0]);
+}
+
 // 手机页（HTTPS + 假摄像头）→ WebRTC → PC 进入 connected
 const phone = await browser.newPage();
 const phoneErrors = [];

@@ -196,7 +196,7 @@ const repoRoot = path.join(__dirname, '..');
 const voiceScript = path.join(repoRoot, 'scripts', 'voice_listen.ps1');
 const systemScript = path.join(__dirname, 'system.ps1');
 const VOICE_LANG_RE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
-const SYSTEM_ACTIONS = new Set(['launch', 'search', 'type', 'lock', 'minimizeAll', 'volume']);
+const SYSTEM_ACTIONS = new Set(['launch', 'search', 'type', 'lock', 'minimizeAll', 'volume', 'media']);
 const LAUNCH_TARGETS = new Set(['browser', 'edge', 'chrome', 'notepad', 'calculator', 'explorer', 'settings', 'camera', 'terminal', 'paint', 'vscode']);
 const MAX_QUERY_CHARS = 300;
 const MAX_TEXT_CHARS = 2000;
@@ -451,6 +451,11 @@ function validateSystemRequest(msg) {
     const direction = typeof msg.direction === 'string' ? msg.direction.trim().toLowerCase() : '';
     if (!['up', 'down', 'mute'].includes(direction)) return fail('invalid volume direction: ' + (direction || '(missing)'));
     return { ok: true, ackAction, action: rawAction, extraArgs: ['-Direction', direction], detail: 'volume ' + direction };
+  }
+  if (rawAction === 'media') {
+    const command = typeof msg.command === 'string' ? msg.command.trim().toLowerCase() : '';
+    if (!['playpause', 'next', 'prev', 'stop'].includes(command)) return fail('invalid media command: ' + (command || '(missing)'));
+    return { ok: true, ackAction, action: rawAction, extraArgs: ['-Command', command], detail: 'media ' + command };
   }
   // lock / minimizeAll take no parameters
   return { ok: true, ackAction, action: rawAction, extraArgs: [], detail: rawAction };

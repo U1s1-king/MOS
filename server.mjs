@@ -55,8 +55,8 @@ const REMOTE = {
 };
 
 const REMOTE_HINTS = {
-  cert: '首次用手机扫码打开时，浏览器会提示“连接不安全”或“证书无效”。这是电脑本地生成的自签名证书，仅用于局域网直连，画面不会上传云端。请点“高级”/“显示详细信息”，选择“继续前往 <电脑局域网 IP>（不安全）”。不要在公共 Wi-Fi 上忽略证书警告。',
-  firewall: '手机打不开页面或一直等待：确认手机和电脑连接同一个 Wi-Fi；Windows 首次运行会弹出防火墙提示，请允许 Node.js 访问“专用网络”；如已拒绝，可在“Windows 安全中心 - 防火墙和网络保护 - 允许应用通过防火墙”中勾选 Node.js，或放行 TCP 4174 端口（可用 REMOTE_CAMERA_PORT 修改）。路由器开启“AP 隔离 / 访客网络”时两台设备无法互访。',
+  cert: '首次用手机扫码打开时，浏览器会提示“连接不安全”或“证书无效”。这是电脑本地生成的自签名证书，仅用于局域网直连，画面不会上传云端。Android Chrome：点“高级”→“继续前往 <电脑局域网 IP>（不安全）”；iOS Safari：点“显示详细信息”→“访问此网站”。不要在公共 Wi-Fi 上忽略证书警告。',
+  firewall: '手机打不开页面或一直等待：确认手机和电脑连接同一个 Wi-Fi；Windows 首次运行会弹出防火墙提示，请允许 Node.js 访问“专用网络”；如已拒绝，可在“Windows 安全中心 - 防火墙和网络保护 - 允许应用通过防火墙”中勾选 Node.js，或放行 TCP 4174 端口（可用 REMOTE_CAMERA_PORT 修改）。路由器开启“AP 隔离 / 访客网络”时两台设备无法互访。电脑有 VPN / 虚拟网卡 / 多网卡时，二维码下方可切换“备用网卡”地址；也可以用 REMOTE_CAMERA_HOST=电脑局域网 IP 固定首选地址。',
   screen: '手机端会尝试用 Wake Lock 保持屏幕常亮（Android Chrome 支持；部分 iOS Safari 版本不支持，可在系统设置中延长自动锁屏时间）。',
   ios: 'Android Chrome 为主要支持浏览器；iOS 需 Safari 14.3 及以上。若 iOS 上 WebSocket 被自签名证书拦截，请先在手机上安装并信任该证书，或改用 Android 手机。',
   privacy: 'WebRTC 点对点直连，不使用云服务器、STUN 或 TURN，不录制也不保存画面；停止配对或关闭手机页面即断开。',
@@ -97,6 +97,20 @@ function logRemote(message) {
   console.log(`  [remote] ${message}`);
 }
 
+function defaultRouteAddress() {
+  // UDP connect 不发包，只让系统选出默认路由使用的本机地址（避免多网卡 / 虚拟网卡时选错 Wi-Fi 地址）
+  let sock = null;
+  try {
+    sock = dgram.createSocket('udp4');
+    sock.connect(53, '8.8.8.8');
+    return String(sock.address().address || '');
+  } catch {
+    return '';
+  } finally {
+    try { if (sock) sock.close(); } catch {}
+  }
+}
+
 function listLanHosts() {
   const found = [];
   let interfaces = {};
@@ -113,8 +127,10 @@ function listLanHosts() {
       found.push({ name, address, virtual, privateIp });
     }
   }
-  // 真实 Wi-Fi / 有线网卡优先，私网地址优先；虚拟网卡仍然保留为备选地址
+  const routeAddr = defaultRouteAddress();
+  // 真实 Wi-Fi / 有线网卡优先；同类里默认路由地址最优先、私网地址优先；虚拟网卡保留为备选
   found.sort((a, b) => Number(a.virtual) - Number(b.virtual)
+    || Number(b.address === routeAddr) - Number(a.address === routeAddr)
     || Number(b.privateIp) - Number(a.privateIp)
     || a.name.localeCompare(b.name));
   const seen = new Set();
@@ -123,6 +139,10 @@ function listLanHosts() {
     if (seen.has(item.address)) continue;
     seen.add(item.address);
     hosts.push(item.address);
+  }
+  const forced = String(process.env.REMOTE_CAMERA_HOST || '').trim();
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(forced) && forced.split('.').every((n) => Number(n) >= 0 && Number(n) <= 255)) {
+    return [forced, ...hosts.filter((h) => h !== forced)];
   }
   return hosts;
 }
@@ -416,6 +436,46 @@ function createPairingRoom() {
   return room;
 }
 
+// ---------- 局域网 WebRTC 候选增强 ----------
+// 真实手机 / 浏览器常把 host 候选地址替换成 mDNS（xxx.local）；跨设备局域网里 mDNS 经常解析失败，
+// 表现为“手机扫码了但一直连不上”。这里在信令中继时把 mDNS 候选地址重写为可直连的局域网 IP：
+// - 手机 → 电脑：用 WS 连接的对端地址（手机局域网 IP）；
+// - 电脑 → 手机：用电脑默认路由 / 同网段局域网 IP。
+// 仅当手机确实从局域网 IP 连入时启用（回环 / 自动化测试保持原样），且只改 `.local` 地址，不引入 STUN/TURN。
+function normalizeRemoteAddress(addr) {
+  return String(addr || '').replace(/^::ffff:/i, '').trim();
+}
+
+function isLanIpv4(ip) {
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(String(ip || ''));
+}
+
+function pickPcLanIp(phoneIp) {
+  const hosts = (remote.hosts || []).filter(isLanIpv4);
+  if (!hosts.length) return '';
+  const prefix = String(phoneIp || '').split('.').slice(0, 3).join('.');
+  return hosts.find((h) => h.split('.').slice(0, 3).join('.') === prefix) || hosts[0];
+}
+
+function rewriteCandidateMdns(candidate, ip) {
+  if (!candidate || typeof candidate.candidate !== 'string' || !ip) return candidate;
+  const m = candidate.candidate.match(/^(candidate:\S+\s+\d+\s+\S+\s+\d+\s+)(\S+)(\s+\d+\s+typ\s+\S+.*)$/);
+  if (!m || !/\.local$/i.test(m[2])) return candidate;
+  return { ...candidate, candidate: m[1] + ip + m[3] };
+}
+
+function rewriteSdpMdns(sdp, ip) {
+  if (!ip || typeof sdp !== 'string' || !sdp) return sdp;
+  const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+  const lines = sdp.split(/\r?\n/).map((line) => {
+    const m = line.match(/^(a=candidate:\S+\s+\d+\s+\S+\s+\d+\s+)(\S+)(\s+\d+\s+typ\s+\S+.*)$/);
+    if (!m || !/\.local$/i.test(m[2])) return line;
+    return m[1] + ip + m[3];
+  });
+  // split 已保留末尾空元素，join 即可原样保留结尾换行；不要再补一个，否则多出空行会让浏览器报 Invalid SDP line
+  return lines.join(eol);
+}
+
 function handleRemoteUpgrade(req, socket, head) {
   let pathname = '';
   try {
@@ -469,6 +529,7 @@ function handleRemoteSocket(ws, req) {
     room.pc = ws;
     ws.__remoteRole = 'pc';
     ws.__remoteToken = token;
+    ws.__remoteAddr = normalizeRemoteAddress(req.socket.remoteAddress);
     sendJson(ws, { type: 'ready', role: 'pc', expiresAt: room.expiresAt, ttlMs: room.ttlMs });
     logRemote('电脑端已就绪，等待手机扫码配对');
   } else {
@@ -485,6 +546,7 @@ function handleRemoteSocket(ws, req) {
     stopExpiryTimer(room);
     ws.__remoteRole = 'phone';
     ws.__remoteToken = token;
+    ws.__remoteAddr = normalizeRemoteAddress(req.socket.remoteAddress);
     sendJson(ws, { type: 'ready', role: 'phone' });
     sendJson(room.pc, { type: 'phone-joined' });
     logRemote('手机已加入，开始 WebRTC 协商');
@@ -503,13 +565,22 @@ function handleRemoteSocket(ws, req) {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
     const peer = role === 'pc' ? current.phone : current.pc;
     if (!peer || peer.readyState !== WebSocket.OPEN) return;
+    const phoneAddr = normalizeRemoteAddress(current.phone && current.phone.__remoteAddr);
+    const phoneLan = isLanIpv4(phoneAddr) ? phoneAddr : '';
+    const pcLan = phoneLan ? pickPcLanIp(phoneLan) : '';
+    const rewriteIp = role === 'phone' ? phoneLan : pcLan;
+    if (rewriteIp && !current.mdnsRewriteLogged) {
+      current.mdnsRewriteLogged = true;
+      logRemote(`已启用局域网候选重写（手机 ${phoneLan || '—'} / 电脑 ${pcLan || '—'}）：mDNS 候选将改写为局域网 IP`);
+    }
 
     // 仅中继 WebRTC 信令，不转发任意数据
     if (msg.type === 'offer' || msg.type === 'answer') {
       if (role === 'pc' && msg.type === 'offer') return;
       if (role === 'phone' && msg.type === 'answer') return;
       if (typeof msg.sdp !== 'string' || !msg.sdp || msg.sdp.length > REMOTE.maxSdpBytes) return;
-      sendJson(peer, { type: msg.type, sdp: msg.sdp });
+      const sdp = rewriteIp ? rewriteSdpMdns(msg.sdp, rewriteIp) : msg.sdp;
+      sendJson(peer, { type: msg.type, sdp });
       return;
     }
     if (msg.type === 'ice') {
@@ -529,6 +600,7 @@ function handleRemoteSocket(ws, req) {
           return;
         }
       }
+      if (candidate && rewriteIp) candidate = rewriteCandidateMdns(candidate, rewriteIp);
       sendJson(peer, { type: 'ice', candidate });
       return;
     }

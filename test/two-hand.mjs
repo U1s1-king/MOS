@@ -17,29 +17,10 @@ await page.waitForFunction('window.__ready === true');
 await sleep(500);
 await page.evaluate(() => {
   window.__demo.state.mode = 'hand';
-  window.__screenToHand = (clientX, clientY) => {
-    const W = window.innerWidth, H = window.innerHeight;
-    const vw = 16, vh = 9;
-    const scale = Math.max(W / vw, H / vh);
-    const dw = vw * scale, dh = vh * scale;
-    const ox = (W - dw) / 2, oy = (H - dh) / 2;
-    let sx = clientX / W;
-    const sy = clientY / H;
-    if (window.__demo.state.mirror) sx = 1 - sx;
-    return { nx: (sx * W - ox) / dw, ny: (sy * H - oy) / dh };
-  };
   window.__pHand = (key, handedness, targetIndex, pinch) => {
     const el = document.querySelector(`.page-dot[data-page="${targetIndex}"]`);
     const r = el.getBoundingClientRect();
-    const { nx, ny } = window.__screenToHand(r.left + r.width / 2, r.top + r.height / 2);
-    const pointing = pinch >= 0.4;
-    return {
-      key, source: 'mediapipe', handedness, gesture: pointing ? 'Pointing_Up' : 'None', gestureScore: 0.9,
-      landmarks: Array.from({ length: 21 }, (_, i) => ({ x: nx, y: ny, z: 0 })),
-      palm: { x: nx, y: ny }, vel: { x: 0, y: 0 }, pinch, openness: pointing ? 0.7 : 0.3,
-      fingerCount: pointing ? 1 : 0, longCount: pointing ? 1 : 0,
-      fingerStates: { index: pointing, middle: false, ring: false, pinky: !pointing, thumb: pinch < 0.5 },
-    };
+    return window.__demo.pointerHandAt(r.left + r.width / 2, r.top + r.height / 2, pinch, { key, handedness });
   };
   window.__twoHands = (leftPinch, rightPinch) => {
     window.__demo.hands = [window.__pHand('Left0', 'Left', 1, leftPinch), window.__pHand('Right0', 'Right', 0, rightPinch)];

@@ -11,7 +11,7 @@ const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('INFO:')) errors.push(m.text()); });
 
-// 默认：应用内“指向 + 悬停单击”（不移动系统光标，不依赖本地桥）；bridgeDry=1 仅记录消息
+// 默认：双手应用内“指向 + 悬停单击”；bridgeDry=1 仅记录消息，不真实移动系统鼠标
 await page.goto(BASE + '/?bridgeDry=1&autostart=1', { waitUntil: 'domcontentloaded' });
 await page.waitForFunction('window.__ready === true');
 await page.waitForFunction('window.__demo.bridge.connected === true', { timeout: 8000 });
@@ -23,54 +23,35 @@ const initial = await page.evaluate(() => ({
   order: Array.from(document.querySelectorAll('#gesturePresets button')).map(b => b.dataset.preset),
   headSwipe: window.__demo.state.headSwipe,
   headChecked: document.getElementById('headSwipeToggle').checked,
-  systemPointer: window.__demo.state.systemPointer,
-  systemPointerToggle: document.getElementById('systemPointerToggle')?.checked,
+  pointerReach: window.__demo.state.pointerReach,
+  reachChecked: document.getElementById('pointerReachToggle')?.checked,
   legend: document.getElementById('gestureLegend').textContent,
   ringStatus: document.getElementById('ringStatus').textContent,
   overlay: window.__demo.overlay,
   page: window.__demo.page,
 }));
-assert.equal(initial.preset, 'pointer', '默认应为应用内指向（不再默认空气鼠标）');
+assert.equal(initial.preset, 'pointer', '默认应为双手应用内指向');
 assert.equal(initial.active, 'pointer');
-assert.equal(initial.order[0], 'pointer');
-assert.equal(initial.order.length, 6);
-assert.equal(initial.systemPointer, false, '系统级指向默认关闭');
-assert.equal(initial.systemPointerToggle, false);
+assert.deepEqual(initial.order, ['pointer', 'system', 'mouse', 'media', 'standard', 'hands', 'pageOnly', 'off']);
+assert.equal(initial.pointerReach, true, '边缘扩展默认开启');
+assert.equal(initial.reachChecked, true);
 assert.equal(initial.headSwipe, false, '头部翻页默认关闭');
 assert.equal(initial.headChecked, false);
-assert.match(initial.legend, /悬停|应用内/);
-assert.match(initial.ringStatus, /应用内指向/);
+assert.match(initial.legend, /双手|悬停/);
+assert.match(initial.ringStatus, /双手应用内指向/);
 assert.equal(initial.overlay.shouldShow, false, '应用内指向不应显示系统悬浮圆环');
 assert.equal(initial.overlay.globalPointer, false);
 assert.equal(initial.overlay.pointerMode, 'app');
+assert.equal(initial.overlay.pointerReach.enabled, true);
+assert.equal(initial.overlay.pointerReach.margin, 0.12);
 
 await page.evaluate(() => {
   window.__demo.state.mode = 'hand';
-  window.__pointerHand = (clientX, clientY, pinch) => {
-    const W = window.innerWidth;
-    const H = window.innerHeight;
-    const vw = 16, vh = 9;
-    const scale = Math.max(W / vw, H / vh);
-    const dw = vw * scale, dh = vh * scale;
-    const ox = (W - dw) / 2, oy = (H - dh) / 2;
-    let sx = clientX / W;
-    const sy = clientY / H;
-    if (window.__demo.state.mirror) sx = 1 - sx;
-    const nx = (sx * W - ox) / dw;
-    const ny = (sy * H - oy) / dh;
-    const landmark = (x, y) => ({ x, y, z: 0 });
-    return {
-      key: 'Right0', source: 'mediapipe', handedness: 'Right', gesture: 'Pointing_Up', gestureScore: 0.9,
-      landmarks: Array.from({ length: 21 }, (_, i) => (i === 8 ? landmark(nx, ny) : landmark(nx, ny))),
-      palm: { x: nx, y: ny }, vel: { x: 0, y: 0 }, pinch, openness: 0.6,
-      fingerCount: 1, longCount: 1,
-      fingerStates: { index: true, middle: false, ring: false, pinky: false, thumb: pinch < 0.4 },
-    };
-  };
+  window.__pointerHand = (clientX, clientY, pinch, overrides) => window.__demo.pointerHandAt(clientX, clientY, pinch, overrides || {});
   window.__targetCenter = (index) => {
     const el = document.querySelector(`.page-dot[data-page="${index}"]`);
     const r = el.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, el };
   };
   window.__events = [];
   window.addEventListener('mocap:switch', e => window.__events.push({ i: e.detail.index, source: e.detail.source }));
@@ -89,43 +70,59 @@ async function headTurn(dir) {
   await sleep(450);
 }
 
-// 1) 默认应用内指向：指向底部导航 Live2D 页（1），悬停高亮，捏合点击；全程不移动系统鼠标
+// 1) 默认双手指向：左手悬停 Live2D 页（1），右手悬停粒子库页（2）；两个应用内光标同时存在
 const hover = await page.evaluate(() => {
-  const t = window.__targetCenter(1);
-  window.__demo.hands = [window.__pointerHand(t.x, t.y, 0.85)];
+  const a = window.__targetCenter(1);
+  const b = window.__targetCenter(2);
+  window.__demo.hands = [
+    window.__pointerHand(a.x, a.y, 0.85, { key: 'Left0', handedness: 'Left' }),
+    window.__pointerHand(b.x, b.y, 0.85, { key: 'Right0', handedness: 'Right' }),
+  ];
   window.__demo.testControls(performance.now());
-  const el = document.querySelector('.page-dot[data-page="1"]');
   const ov = window.__demo.overlay;
   return {
-    hover: el.classList.contains('pointer-hover'),
-    cursorVisible: document.getElementById('pointerCursor').classList.contains('visible'),
-    cursorHover: document.getElementById('pointerCursor').classList.contains('hover'),
+    c1: document.getElementById('pointerCursor').classList.contains('visible'),
+    c2: document.getElementById('pointerCursor2').classList.contains('visible'),
+    hover1: a.el.classList.contains('pointer-hover'),
+    hover2: b.el.classList.contains('pointer-hover'),
+    hoveredCount: document.querySelectorAll('.pointer-hover').length,
     pointerMode: ov.pointerMode,
     shouldShow: ov.shouldShow,
     mouse: window.__demo.bridge.mouse.length,
+    activeCursors: ov.appCursors.filter((c) => c.shown).length,
   };
 });
-assert.deepEqual(
-  { hover: hover.hover, cursorVisible: hover.cursorVisible, cursorHover: hover.cursorHover },
-  { hover: true, cursorVisible: true, cursorHover: true },
-);
+assert.equal(hover.c1, true, '左手光标应显示');
+assert.equal(hover.c2, true, '右手光标应显示');
+assert.equal(hover.hover1, true, '左手应悬停 Live2D 页');
+assert.equal(hover.hover2, true, '右手应悬停粒子库页');
+assert.equal(hover.hoveredCount, 2, '两只手应能同时悬停两个不同目标');
+assert.equal(hover.activeCursors, 2);
 assert.equal(hover.pointerMode, 'app');
 assert.equal(hover.shouldShow, false);
 assert.equal(hover.mouse, 0, '应用内指向不应向桥发送系统鼠标移动');
 await page.screenshot({ path: 'test/shots/102-pointer.png' });
+
+// 左手捏合：点击左手悬停的页面，右手光标保持
 await sleep(350);
 await page.evaluate(() => {
-  const t = window.__targetCenter(1);
-  window.__demo.hands = [window.__pointerHand(t.x, t.y, 0.15)];
+  const a = window.__targetCenter(1);
+  // 右手移到非目标区域，避免“悬停超过 0.8 秒自动点击”在左手捏合时同时触发右手停留点击
+  window.__demo.hands = [
+    window.__pointerHand(a.x, a.y, 0.15, { key: 'Left0', handedness: 'Left' }),
+    window.__pointerHand(700, 100, 0.85, { key: 'Right0', handedness: 'Right' }),
+  ];
   window.__demo.testControls(performance.now());
 });
 await sleep(300);
-assert.equal(await page.evaluate(() => window.__demo.page), 1, '默认指向捏合应点击页面按钮');
-assert.equal((await mouseActions()).length, 0, '默认指向不应产生任何系统鼠标动作');
+assert.equal(await page.evaluate(() => window.__demo.page), 1, '左手捏合应点击左手悬停的 Live2D 页');
+assert.equal(await page.evaluate(() => document.getElementById('pointerCursor2').classList.contains('visible')), true, '右手光标应保持');
+assert.equal((await mouseActions()).length, 0, '默认双手指向不应产生任何系统鼠标动作');
 assert.ok(!(await bridgeActions()).some(a => ['next', 'prev', 'ctrlTab', 'appNext', 'appPrev'].includes(a)));
 
-// 2) 悬停约 0.8 秒自动单击（不捏合）
-await sleep(600);
+// 2) 悬停约 0.8 秒自动单击（不捏合），仍不驱动系统鼠标
+await page.evaluate(() => { window.__demo.hands = []; window.__demo.testControls(performance.now()); });
+await sleep(700);
 const t0 = await page.evaluate(() => {
   const t = window.__targetCenter(0);
   window.__demo.hands = [window.__pointerHand(t.x, t.y, 0.9)];
@@ -142,10 +139,42 @@ await sleep(300);
 assert.equal(await page.evaluate(() => window.__demo.page), 0, '悬停约 0.8 秒应自动单击');
 assert.equal((await mouseActions()).length, 0, '悬停单击也应留在应用内，不驱动系统鼠标');
 
+// 2.5) 边缘扩展：右侧贴近屏幕边缘的按钮，手在摄像头画面内（归一化 < 0.9）即可悬停；关闭后需更靠近边缘
+const edge = await page.evaluate(() => {
+  window.__demo.hands = [];
+  window.__demo.testControls(performance.now());
+  const el = document.getElementById('cameraRefresh');
+  const r = el.getBoundingClientRect();
+  const t = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  const on = window.__pointerHand(t.x, t.y, 0.9).landmarks[8].x;
+  const toggle = document.getElementById('pointerReachToggle');
+  toggle.click();
+  const off = window.__pointerHand(t.x, t.y, 0.9).landmarks[8].x;
+  const saved = localStorage.getItem('mocap.pointerReach');
+  const stateOff = { reach: window.__demo.state.pointerReach, checked: toggle.checked };
+  toggle.click();
+  window.__demo.hands = [window.__pointerHand(t.x, t.y, 0.9)];
+  window.__demo.testControls(performance.now());
+  return {
+    on: +on.toFixed(3), off: +off.toFixed(3), saved, stateOff,
+    restored: { reach: window.__demo.state.pointerReach, checked: toggle.checked },
+    hover: el.classList.contains('pointer-hover'),
+  };
+});
+assert.equal(edge.stateOff.reach, false);
+assert.equal(edge.stateOff.checked, false);
+assert.equal(edge.saved, '0');
+assert.equal(edge.restored.reach, true);
+assert.equal(edge.restored.checked, true);
+assert.ok(edge.on >= 0.12 && edge.on <= 0.88, `开启边缘扩展时，右侧按钮对应的手部坐标应落在有效区内：${JSON.stringify(edge)}`);
+assert.ok(edge.off < 0.12 || edge.off > 0.88, `关闭边缘扩展后，手需要更靠近画面边缘：${JSON.stringify(edge)}`);
+assert.equal(edge.hover, true, '重新开启边缘扩展后应能悬停右侧按钮');
+
 // 3) 切到标准预设：应用内光标隐藏，头部翻页仍默认关闭
 await page.evaluate(() => window.__demo.setGesturePreset('standard'));
 await sleep(250);
 assert.equal(await page.evaluate(() => document.getElementById('pointerCursor').classList.contains('visible')), false);
+assert.equal(await page.evaluate(() => document.getElementById('pointerCursor2').classList.contains('visible')), false);
 assert.equal(await page.evaluate(() => window.__demo.state.headSwipe), false);
 const actionsBeforeHead = (await bridgeActions()).length;
 await headTurn(1);
@@ -175,12 +204,11 @@ await sleep(650);
 await headTurn(1);
 assert.equal(await page.evaluate(() => window.__demo.page), 0, '关闭头部翻页后不应再翻页');
 
-// 5) 空气鼠标仍可显式选择：切到“鼠标”后进入系统鼠标逻辑，头部翻页不生效；系统级指向默认仍关
+// 5) 空气鼠标仍可显式选择；空气鼠标下头部翻页不生效
 await page.evaluate(() => window.__demo.setGesturePreset('mouse'));
 await sleep(300);
 assert.equal(await page.evaluate(() => window.__demo.state.gesturePreset), 'mouse');
 assert.ok((await page.evaluate(() => document.getElementById('gestureLegend').textContent)).includes('空气鼠标'));
-// 空气鼠标下即使打开头部翻页，也不应切页（鼠标预设只做指针）
 await page.evaluate(() => document.getElementById('headSwipeToggle').click());
 await sleep(200);
 assert.equal(await page.evaluate(() => window.__demo.state.headSwipe), true);
@@ -206,39 +234,35 @@ const migrated = await page2.evaluate(() => ({
   headSwipe: window.__demo.state.headSwipe,
   saved: localStorage.getItem('mocap.gesturePreset3'),
   oldSaved: localStorage.getItem('mocap.gesturePreset2'),
-  systemPointer: window.__demo.state.systemPointer,
   pointerMode: window.__demo.overlay.pointerMode,
+  pointerReach: window.__demo.state.pointerReach,
 }));
-assert.equal(migrated.preset, 'pointer', '旧 localStorage 的鼠标 / 标准值应被忽略，默认回到应用内指向');
+assert.equal(migrated.preset, 'pointer', '旧 localStorage 的鼠标 / 标准值应被忽略，默认回到双手应用内指向');
 assert.equal(migrated.active, 'pointer');
 assert.equal(migrated.headSwipe, false);
 assert.equal(migrated.saved, null);
-assert.equal(migrated.systemPointer, false);
 assert.equal(migrated.pointerMode, 'app');
+assert.equal(migrated.pointerReach, true);
 await page2.close();
 
-// 7) 显式开启系统级指向（测试用 overlay=1 走系统级逻辑）：使用系统鼠标 + 圆环，而不是应用内光标
+// 7) 显式切到“系统”预设（测试用 overlay=1 走系统级逻辑）：系统鼠标 + 圆环，而不是应用内光标
 const page3 = await browser.newPage();
-await page3.goto(BASE + '/?bridgeDry=1&autostart=1&overlay=1&systemPointer=1&preset=pointer', { waitUntil: 'domcontentloaded' });
+await page3.goto(BASE + '/?bridgeDry=1&autostart=1&overlay=1&preset=system', { waitUntil: 'domcontentloaded' });
 await page3.waitForFunction('window.__ready === true');
 await page3.waitForFunction('window.__demo.bridge.connected === true', { timeout: 8000 });
 await sleep(400);
 const sys = await page3.evaluate(() => ({
   preset: window.__demo.state.gesturePreset,
-  systemPointer: window.__demo.state.systemPointer,
-  checked: document.getElementById('systemPointerToggle')?.checked,
   overlay: window.__demo.overlay,
   ringStatus: document.getElementById('ringStatus').textContent,
 }));
-assert.equal(sys.preset, 'pointer');
-assert.equal(sys.systemPointer, true);
-assert.equal(sys.checked, true);
+assert.equal(sys.preset, 'system');
 assert.equal(sys.overlay.globalPointer, true);
 assert.equal(sys.overlay.pointerMode, 'system');
 assert.equal(sys.overlay.shouldShow, true);
-assert.match(sys.ringStatus, /系统级指向已开启|系统级指向/);
+assert.match(sys.ringStatus, /系统指向/);
 await page3.close();
 
-console.log(JSON.stringify({ initial: { preset: initial.preset, order: initial.order, ring: initial.ringStatus }, hover, headOn, migrated, sys: { systemPointer: sys.systemPointer, mode: sys.overlay.pointerMode }, errors }, null, 1));
+console.log(JSON.stringify({ initial: { preset: initial.preset, order: initial.order, ring: initial.ringStatus }, hover, edge, headOn, migrated, sys: { mode: sys.overlay.pointerMode }, errors }, null, 1));
 await browser.close();
 assert.deepEqual(errors, []);

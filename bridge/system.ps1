@@ -7,13 +7,14 @@
 #
 # Usage:
 #   powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File bridge/system.ps1 `
-#     -Action <launch|search|type|lock|minimizeAll|volume> [options] [-ValidateOnly]
+#     -Action <launch|search|type|lock|minimizeAll|volume|media> [options] [-ValidateOnly]
 #
 # Options:
 #   launch       -Target <browser|edge|chrome|notepad|calculator|explorer|settings|camera|terminal|paint|vscode>
 #   search       -QueryB64 <base64 utf8>
 #   type         -TextB64 <base64 utf8>
 #   volume       -Direction <up|down|mute>
+#   media        -Command <playpause|next|prev|stop>
 #   lock / minimizeAll   (no extra options)
 #
 # stdout: one compact JSON line {"ok":true,"action":"...","detail":"..."} (and validateOnly:true
@@ -28,6 +29,7 @@ param(
   [string]$QueryB64 = '',
   [string]$TextB64 = '',
   [string]$Direction = '',
+  [string]$Command = '',
   [switch]$ValidateOnly
 )
 
@@ -273,6 +275,22 @@ try {
         }
       }
       Write-Result ("volume " + $dir + " (" + $presses + " key press(es))")
+    }
+
+    'media' {
+      $cmd = $Command.Trim().ToLowerInvariant()
+      $vk = 0
+      if ($cmd -eq 'playpause') { $vk = 0xB3 }
+      elseif ($cmd -eq 'next') { $vk = 0xB0 }
+      elseif ($cmd -eq 'prev') { $vk = 0xB1 }
+      elseif ($cmd -eq 'stop') { $vk = 0xB2 }
+      else { throw ("Unsupported media command: " + $Command) }
+      if (-not $ValidateOnly) {
+        Ensure-KeySender
+        [MocapSystemNative]::Key([byte]$vk)
+        Start-Sleep -Milliseconds 50
+      }
+      Write-Result ("media " + $cmd + " (media key 0x" + $vk.ToString('X2') + ")")
     }
 
     default { throw ("Unsupported system action: " + $Action) }

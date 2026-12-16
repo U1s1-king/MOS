@@ -122,6 +122,26 @@ body.obs-mode .a11y-modal { display: none !important; }
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 .a11y-close:hover { color: var(--deep); border-color: var(--line-strong); }
+.a11y-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.a11y-large-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.84);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.a11y-large-btn:hover { color: var(--deep); border-color: var(--line-strong); }
+.a11y-large-btn.is-on {
+  background: linear-gradient(145deg, #d95b86, #ee91b2);
+  border-color: rgba(255, 255, 255, 0.6);
+  color: #fff;
+}
 
 .a11y-tabs {
   display: flex;
@@ -545,6 +565,20 @@ body.obs-mode .a11y-modal { display: none !important; }
 .a11y-out-actions { margin-top: 10px; }
 .a11y-out-actions .btn { height: 34px; padding: 0 13px; font-size: 12px; }
 #a11ySpeak.is-on { background: rgba(255, 236, 243, 0.95); border-color: var(--line-strong); color: var(--deep); }
+
+/* 大字模式：低视力 / 远距离阅读 */
+.a11y-modal.a11y-large .a11y-note { font-size: 13px; line-height: 1.9; }
+.a11y-modal.a11y-large .a11y-live { font-size: 14px; min-height: 44px; }
+.a11y-modal.a11y-large .a11y-candidate { font-size: 14px; }
+.a11y-modal.a11y-large .a11y-textarea { font-size: 19px; min-height: 140px; }
+.a11y-modal.a11y-large .a11y-translated { font-size: 20px; }
+.a11y-modal.a11y-large .a11y-chip { height: 31px; font-size: 13px; padding: 0 11px; }
+.a11y-modal.a11y-large .a11y-word-main { font-size: 14px; }
+.a11y-modal.a11y-large .a11y-panel-head h3 { font-size: 18px; }
+.a11y-modal.a11y-large .a11y-check { font-size: 13px; }
+.a11y-modal.a11y-large .a11y-tab { font-size: 14px; }
+.a11y-modal.a11y-large .a11y-input { height: 40px; font-size: 14px; }
+.a11y-modal.a11y-large .a11y-builtin > summary { font-size: 14px; }
 
 /* 响应式 / 矮屏 */
 @media (max-width: 1040px) {

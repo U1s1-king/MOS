@@ -285,6 +285,15 @@ try {
   }
   ack = await client.request({ type: 'system', action: 'volume', direction: 'louder', dryRun: true }, isAck('system-volume'), 'system-volume invalid ack');
   assert.equal(ack.ok, false);
+  for (const command of ['playpause', 'next', 'prev', 'stop']) {
+    ack = await client.request({ type: 'system', action: 'media', command, dryRun: true }, isAck('system-media'), `system-media ${command} ack`);
+    assert.equal(ack.ok, true, `system media ${command}: ${JSON.stringify(ack)}`);
+    assert.equal(ack.dryRun, true);
+  }
+  for (const command of ['record', 'eject', '', 'playPause; calc.exe']) {
+    ack = await client.request({ type: 'system', action: 'media', command, dryRun: true }, isAck('system-media'), `system-media invalid ${JSON.stringify(command)} ack`);
+    assert.equal(ack.ok, false, `invalid media command must be rejected: ${JSON.stringify(command)}`);
+  }
   for (const [action, expected] of [['exec', 'system-exec'], ['openUrl', 'system-openUrl'], ['shell', 'system-shell']]) {
     ack = await client.request({ type: 'system', action, command: 'calc.exe', url: 'https://example.com', dryRun: true }, isAck(expected), `${expected} ack`);
     assert.equal(ack.ok, false, `system action ${action} must be rejected: ${JSON.stringify(ack)}`);
@@ -301,7 +310,7 @@ try {
   assert.equal(ack.ok, false);
   await sleep(500);
   assert.equal((await allChildren()).length, 0, 'dryRun / rejected system actions must not spawn anything');
-  log(`system dryRun: ${LAUNCH_TARGETS.length} launch targets + search/type/lock/minimizeAll/volume accepted; invalid targets/actions rejected; no child spawned`);
+  log(`system dryRun: ${LAUNCH_TARGETS.length} launch targets + search/type/lock/minimizeAll/volume/media accepted; invalid targets/commands/actions rejected; no child spawned`);
 
   // ---------- 4) 既有 action 按键 + 新增语音控制按键（dryRun ack） ----------
   for (const action of [...LEGACY_KEYS, ...VOICE_KEYS]) {

@@ -87,11 +87,15 @@ let unitSummary = null;
   // 内置基础手势 / 口型音节：开箱即可识别，非 CSL 标准手语
   assert.equal(Object.keys(BUILTIN_SIGN_GESTURES).length, 7);
   assert.equal(BUILTIN_LIP_SYLLABLES.length, 5);
-  assert.ok(BUILTIN_WORDS.length >= 24);
+  assert.ok(BUILTIN_WORDS.length >= 40);
+  assert.ok(BUILTIN_WORDS.includes('请帮我叫救护车') && BUILTIN_WORDS.includes('我需要翻译'));
   assert.equal(builtinSignWord({ gesture: 'Thumb_Up', gestureScore: 0.9 }), '好');
   assert.equal(builtinSignWord({ gesture: 'Closed_Fist', gestureScore: 0.9 }), '不');
   assert.equal(builtinSignWord({ gesture: 'Thumb_Up', gestureScore: 0.3 }), '', '手势置信度低时不触发内置手势');
   assert.equal(builtinSignWord({ gesture: 'None', gestureScore: 0.99 }), '');
+  assert.equal(builtinSignWord({ gesture: 'None', gestureScore: 0, fingerCount: 3 }), '三', '非标准手型按伸出指数兜底数字');
+  assert.equal(builtinSignWord({ gesture: 'Thumb_Up', gestureScore: 0.3, fingerCount: 2 }), '二');
+  assert.equal(builtinSignWord({ gesture: 'Thumb_Up', gestureScore: 0.9, fingerCount: 5 }), '好', '标准手势优先于指数兜底');
   const fBig = { ...face, blends: { jawOpen: 0.8, mouthPucker: 0, mouthFunnel: 0, mouthSmileLeft: 0.1, mouthSmileRight: 0.1 } };
   assert.equal(builtinLipSyllable(fBig, extractMouthFeatures(fBig)).word, '啊');
   const fRound = { ...face, blends: { jawOpen: 0.1, mouthPucker: 0.6, mouthFunnel: 0, mouthSmileLeft: 0.1, mouthSmileRight: 0.1 } };
@@ -212,6 +216,36 @@ assert.equal(builtinUi.lipOn, true);
 assert.equal(builtinUi.detailsOpen, true);
 assert.ok(builtinUi.signText.includes('内置手语词库') && builtinUi.signText.includes('谢谢'));
 assert.ok(builtinUi.lipText.includes('内置口型词库') && builtinUi.lipText.includes('啊'));
+assert.ok(builtinUi.signText.includes('请帮我叫救护车'), '内置常用词应包含紧急求助');
+
+// 大字模式：低视力 / 远距离阅读
+const largeBefore = await page.evaluate(() => ({
+  on: document.getElementById('a11yModal').classList.contains('a11y-large'),
+  pressed: document.getElementById('a11yLargeToggle').getAttribute('aria-pressed'),
+  text: document.getElementById('a11yLargeToggle').textContent,
+}));
+assert.equal(largeBefore.on, false);
+assert.equal(largeBefore.pressed, 'false');
+await page.evaluate(() => document.getElementById('a11yLargeToggle').click());
+await sleep(120);
+const largeOn = await page.evaluate(() => ({
+  on: document.getElementById('a11yModal').classList.contains('a11y-large'),
+  pressed: document.getElementById('a11yLargeToggle').getAttribute('aria-pressed'),
+  text: document.getElementById('a11yLargeToggle').textContent,
+  saved: localStorage.getItem('mocap.a11y.largeText'),
+  state: window.__demo.accessibility.state.largeText,
+  fontSize: getComputedStyle(document.getElementById('a11yText')).fontSize,
+}));
+assert.equal(largeOn.on, true);
+assert.equal(largeOn.pressed, 'true');
+assert.equal(largeOn.text, '标准字');
+assert.equal(largeOn.saved, '1');
+assert.equal(largeOn.state, true);
+assert.ok(parseFloat(largeOn.fontSize) >= 18, `大字模式应放大文字：${largeOn.fontSize}`);
+await page.evaluate(() => document.getElementById('a11yLargeToggle').click());
+await sleep(100);
+assert.equal(await page.evaluate(() => document.getElementById('a11yModal').classList.contains('a11y-large')), false);
+assert.equal(await page.evaluate(() => localStorage.getItem('mocap.a11y.largeText')), '0');
 
 // 点内置词卡直接追加
 await page.evaluate(() => document.querySelector('[data-a11y-pane="sign"] [data-a11y-add-text="谢谢"]').click());
