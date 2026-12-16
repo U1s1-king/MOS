@@ -30,6 +30,8 @@ const initial = await page.evaluate(() => ({
     hand: t.querySelector('.media-hand')?.textContent || '',
     action: t.querySelector('.media-action')?.textContent || '',
     icon: !!t.querySelector('.media-action svg'),
+    handIcon: !!t.querySelector('.media-hand-icon svg'),
+    tip: t.getAttribute('title') || '',
   })),
   legendTitle: document.getElementById('gestureLegend').getAttribute('title') || '',
   page: window.__demo.page,
@@ -42,9 +44,13 @@ assert.match(initial.legend, /播放|暂停/);
 assert.match(initial.legend, /音量/);
 // 影音说明必须是直观的“手势 → 动作”对照卡，不把 PowerShell / 毫秒数等技术细节堆给用户
 assert.equal(initial.tiles.length, 7, '影音对照应有 7 个手势 → 动作卡片');
-assert.deepEqual(initial.tiles.map((t) => t.hand), ['握拳', '剪刀手', '食指向上', '张开手掌', '竖大拇指', '倒大拇指', '我爱你手势']);
+assert.deepEqual(initial.tiles.map((t) => t.hand), ['握拳', '剪刀手', '食指向上', '张开手掌', '竖大拇指', '倒大拇指', '拇指+食指+小指（我爱你）']);
 assert.deepEqual(initial.tiles.map((t) => t.action), ['播放 / 暂停', '下一首', '上一首', '静音', '音量 +', '音量 −', '停止']);
 assert.ok(initial.tiles.every((t) => t.icon), '每个动作应带媒体图标');
+assert.ok(initial.tiles.every((t) => t.handIcon), '每个手势应带手势小图');
+assert.ok(initial.tiles[6].tip.includes('拇指') && initial.tiles[6].tip.includes('食指') && initial.tiles[6].tip.includes('小指'), '“我爱你”手势应说明是哪三根手指');
+assert.ok(initial.tiles[6].tip.includes('ILoveYou') || initial.tiles[6].tip.includes('MediaPipe'), '悬停提示应解释 ILoveYou 来源');
+assert.ok(initial.legend.includes('拇指+食指+小指'), '对照卡应直接写出“拇指+食指+小指”，不只用“我爱你手势”这个名字');
 assert.equal(/PowerShell|常驻媒体助手|0\.11 秒|不执行任意脚本/.test(initial.legend), false, '侧栏不应出现技术术语 / 毫秒数');
 assert.ok(initial.legendTitle.includes('本地桥'), '技术细节放在 title 提示里');
 assert.equal(initial.page, 0);

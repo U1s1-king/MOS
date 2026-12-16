@@ -223,13 +223,17 @@ const MEDIA_GESTURE_ACTIONS = {
 };
 // 影音对照的可视化文案（侧栏只显示“做什么手势 → 发生什么”，不堆技术术语）
 const MEDIA_GESTURE_UI = {
-  Closed_Fist: { hand: '握拳', icon: 'playpause' },
-  Victory: { hand: '剪刀手', icon: 'next' },
-  Pointing_Up: { hand: '食指向上', icon: 'prev' },
-  Open_Palm: { hand: '张开手掌', icon: 'mute' },
-  Thumb_Up: { hand: '竖大拇指', icon: 'volup' },
-  Thumb_Down: { hand: '倒大拇指', icon: 'voldown' },
-  ILoveYou: { hand: '我爱你手势', icon: 'stop' },
+  // fingers: [拇指, 食指, 中指, 无名指, 小指]，1 = 伸出、0 = 收起；用于画手势小图
+  Closed_Fist: { hand: '握拳', icon: 'playpause', fingers: [0, 0, 0, 0, 0] },
+  Victory: { hand: '剪刀手', icon: 'next', fingers: [0, 1, 1, 0, 0] },
+  Pointing_Up: { hand: '食指向上', icon: 'prev', fingers: [0, 1, 0, 0, 0] },
+  Open_Palm: { hand: '张开手掌', icon: 'mute', fingers: [1, 1, 1, 1, 1] },
+  Thumb_Up: { hand: '竖大拇指', icon: 'volup', fingers: [1, 0, 0, 0, 0] },
+  Thumb_Down: { hand: '倒大拇指', icon: 'voldown', fingers: [1, 0, 0, 0, 0], flip: true },
+  ILoveYou: {
+    hand: '拇指+食指+小指（我爱你）', icon: 'stop', fingers: [1, 1, 0, 0, 1],
+    tip: '拇指、食指、小指伸出，中指和无名指收起；就是 MediaPipe 的 ILoveYou 手势（美国手语“我爱你”，也像摇滚手势）',
+  },
 };
 const MEDIA_ICON_SVG = {
   playpause: '<path d="M7 5.5v13l8-6.5z" fill="currentColor" stroke="none"/><path d="M17.5 5.5v13M20.5 5.5v13"/>',
@@ -244,7 +248,8 @@ function mediaGuideHTML() {
   const tiles = Object.keys(MEDIA_GESTURE_ACTIONS).map((gesture) => {
     const ui = MEDIA_GESTURE_UI[gesture] || { hand: gesture, icon: 'playpause' };
     const map = MEDIA_GESTURE_ACTIONS[gesture];
-    return '<div class="media-tile">' +
+    return '<div class="media-tile" title="' + (ui.tip || ui.hand) + '">' +
+      '<span class="media-hand-icon" aria-hidden="true">' + mediaHandSVG(ui) + '</span>' +
       '<span class="media-hand">' + ui.hand + '</span>' +
       '<span class="media-arrow" aria-hidden="true">→</span>' +
       '<span class="media-action"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (MEDIA_ICON_SVG[ui.icon] || '') + '</svg>' + map.label + '</span>' +
@@ -253,6 +258,25 @@ function mediaGuideHTML() {
   return '<div class="media-guide-head"><b>做什么手势 → 发生什么</b><span>停稳约 0.1 秒触发</span></div>' +
     '<div class="media-grid" role="list">' + tiles + '</div>' +
     '<div class="media-guide-foot">按住不连发；手移开或换手势后可再次触发 · 需要本地桥</div>';
+}
+// 用 5 根手指的伸出 / 收起状态画一个极简手势图，避免“我爱你手势”这种只有名字看不懂的情况
+function mediaHandSVG(ui) {
+  const f = (ui && ui.fingers) || [0, 0, 0, 0, 0];
+  const xs = [20.4, 17.4, 14.4, 11.4]; // 食指、中指、无名指、小指
+  const extY = [4.6, 4.2, 4.6, 7.4];
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    const x = xs[i];
+    const up = f[i + 1] ? extY[i] : 11.4;
+    lines.push('<line x1="' + x + '" y1="16" x2="' + x + '" y2="' + up + '"/>');
+  }
+  // 拇指：伸出时向左上，收起时短拇指贴掌
+  lines.push(f[0] ? '<line x1="9.6" y1="20.4" x2="4.6" y2="11.2"/>' : '<line x1="9.6" y1="20.4" x2="6.4" y2="16.6"/>');
+  const rot = ui && ui.flip ? ' transform="rotate(180 16 16)"' : '';
+  return '<svg viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"' + rot + '>' +
+    '<rect x="9" y="15" width="15" height="12" rx="5" fill="rgba(255,255,255,0.7)"/>' +
+    lines.join('') +
+    '</svg>';
 }
 const mediaPreset = { candidate: '', since: 0, lastGesture: '', lastAt: 0, log: [] };
 // 手机无线摄像头（局域网）：配对弹窗 + WebRTC 会话

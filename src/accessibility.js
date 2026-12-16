@@ -327,7 +327,7 @@ export const BUILTIN_SIGN_GESTURES = {
   Victory: { word: '二', shape: '剪刀手 / 2' },
   Thumb_Up: { word: '好', shape: '竖大拇指' },
   Thumb_Down: { word: '不好', shape: '倒大拇指' },
-  ILoveYou: { word: '谢谢', shape: '我爱你手势' },
+  ILoveYou: { word: '谢谢', shape: '拇指+食指+小指' },
 };
 
 // 口型音节：嘴型 → 发音 / 字，作为不出声时的基础表达；不是通用读唇成句。
@@ -555,7 +555,7 @@ export function initAccessibility(host) {
               <label class="a11y-check"><input type="checkbox" id="a11ySignBuiltinRecog" checked /><span>启用内置手势识别（标准手型 → 常用词；你训练的自定义词优先）</span></label>
               <div class="a11y-chips">${signGestureChips}</div>
               <div class="a11y-builtin-words"><b>常用词</b><div class="a11y-chips">${commonWordChips}</div></div>
-              <p class="a11y-note">内置手势是 MediaPipe 标准手型与词语的沟通约定（握拳=不、张掌=请、食指=你、剪刀手=二、拇指上=好、拇指下=不好、我爱你=谢谢）；其他手型按伸出指数兜底：1 指=一、2 指=二、3 指=三、4 指=四、5 指=五。它们不是 CSL / ASL 标准手语；句子级通用手语翻译需接入 Geo-Sign 等模型，见 <code>docs/ACCESSIBILITY.md</code>。点词卡可直接追加到右侧文字。</p>
+              <p class="a11y-note">内置手势是 MediaPipe 标准手型与词语的沟通约定（握拳=不、张掌=请、食指=你、剪刀手=二、拇指上=好、拇指下=不好、拇指+食指+小指（我爱你手势）=谢谢）；其他手型按伸出指数兜底：1 指=一、2 指=二、3 指=三、4 指=四、5 指=五。它们不是 CSL / ASL 标准手语；句子级通用手语翻译需接入 Geo-Sign 等模型，见 <code>docs/ACCESSIBILITY.md</code>。点词卡可直接追加到右侧文字。</p>
             </details>
             <p class="a11y-note">自定义手语词（更准、更贴合你或家人）：录入常用词——保持动作约 1 秒，录 5 次；识别时自定义词优先于内置手势。开箱不内置通用 CSL / ASL 词库。</p>
             <div class="a11y-cap-row">
