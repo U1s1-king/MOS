@@ -142,7 +142,8 @@ export function createVisionService({
           handModel: models.hand,
           faceModel: models.face,
           numHands: 2,
-          numFaces: 4,
+          // 融合模式以手部 / 鼠标为主，面部最多 2 张即可；纯面部模式保留 4 张（多脸）
+          numFaces: nextFeature === 'fusion' ? 2 : 4,
           workW: size.w,
           workH: size.h,
         });

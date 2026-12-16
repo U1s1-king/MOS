@@ -316,6 +316,71 @@ export function describeMouth(face, feature) {
   return { viseme, jaw, funnel, pucker, smile, open: geOpen, round: geRound };
 }
 
+/* ---------- 内置词库：基础手势词 / 口型音节 / 常用词卡（无需训练） ---------- */
+
+// MediaPipe GestureRecognizer 自带的标准手型 → 沟通用词。是“标准手型到常用词”的约定，
+// 不是 CSL / ASL 标准手语；真正的通用手语句子翻译需要数据与模型（见 docs/ACCESSIBILITY.md）。
+export const BUILTIN_SIGN_GESTURES = {
+  Closed_Fist: { word: '不', shape: '握拳' },
+  Open_Palm: { word: '请', shape: '张开手掌' },
+  Pointing_Up: { word: '你', shape: '食指向上' },
+  Victory: { word: '二', shape: '剪刀手 / 2' },
+  Thumb_Up: { word: '好', shape: '竖大拇指' },
+  Thumb_Down: { word: '不好', shape: '倒大拇指' },
+  ILoveYou: { word: '谢谢', shape: '我爱你手势' },
+};
+
+// 口型音节：嘴型 → 发音 / 字，作为不出声时的基础表达；不是通用读唇成句。
+export const BUILTIN_LIP_SYLLABLES = [
+  { code: 'A', word: '啊', shape: '大张嘴' },
+  { code: 'O', word: '哦', shape: '圆唇 / O' },
+  { code: 'E', word: '呃', shape: '微张嘴' },
+  { code: 'I', word: '衣', shape: '扁唇 / 微笑' },
+  { code: 'M', word: '呣', shape: '双唇闭紧' },
+];
+
+// 点选即可追加的常用词卡；两个页签共用。训练自定义词后也可以点回这些词补句子。
+export const BUILTIN_WORDS = [
+  '你好', '谢谢', '请', '不', '好', '是', '不是', '我', '你', '要',
+  '帮助', '需要帮助', '听不见', '不会说话', '听不懂', '请稍等', '写字', '慢一点',
+  '医院', '洗手间', '水', '吃饭', '家', '再见', '多少钱', '哪里', '什么', '朋友',
+];
+
+/** 内置基础手势 → 词；手势分数不足或不是标准手型时返回空串。 */
+export function builtinSignWord(hand) {
+  if (!hand) return '';
+  const info = BUILTIN_SIGN_GESTURES[hand.gesture];
+  if (!info) return '';
+  if (typeof hand.gestureScore === 'number' && hand.gestureScore < 0.55) return '';
+  return info.word;
+}
+
+/** 内置口型音节：根据嘴型提示映射到 啊/哦/呃/衣/呣；静息闭唇（未压唇）不触发。 */
+export function builtinLipSyllable(face, feature) {
+  if (!face) return null;
+  const info = describeMouth(face, feature);
+  const b = face.blends || {};
+  const jaw = clamp01(b.jawOpen != null ? b.jawOpen : info.jaw);
+  const pucker = clamp01(b.mouthPucker || 0);
+  const funnel = clamp01(b.mouthFunnel || 0);
+  const stretch = Math.max(clamp01(b.mouthStretchLeft || 0), clamp01(b.mouthStretchRight || 0));
+  const smile = Math.max(clamp01(b.mouthSmileLeft || 0), clamp01(b.mouthSmileRight || 0));
+  // 优先按 blendshape 判断，避免几何“圆度”把单纯大张嘴误判成圆唇
+  if (pucker > 0.32 || funnel > 0.32) return { code: 'O', word: '哦', shape: '圆唇 / O' };
+  if (stretch > 0.32 || smile > 0.45) return { code: 'I', word: '衣', shape: '扁唇 / 微笑' };
+  if (jaw > 0.55) return { code: 'A', word: '啊', shape: '大张嘴' };
+  if (jaw > 0.25) return { code: 'E', word: '呃', shape: '微张嘴' };
+  if (info.viseme.includes('圆唇')) return { code: 'O', word: '哦', shape: '圆唇 / O' };
+  if (info.viseme.includes('扁唇')) return { code: 'I', word: '衣', shape: '扁唇 / 微笑' };
+  if (info.viseme.includes('大张')) return { code: 'A', word: '啊', shape: '大张嘴' };
+  if (info.viseme.includes('微张')) return { code: 'E', word: '呃', shape: '微张嘴' };
+  if (info.viseme.includes('闭唇')) {
+    const close = Math.max(clamp01(b.mouthClose || 0), clamp01(b.mouthPressLeft || 0), clamp01(b.mouthPressRight || 0));
+    if (close > 0.4) return { code: 'M', word: '呣', shape: '双唇闭紧' };
+  }
+  return null;
+}
+
 /** 计算单条向量与样本集的 kNN 结果；置信度综合“距离阈值”与“与第二名差距”。 */
 export function classifyVector(samples, vector, options = {}) {
   const maxDistance = Number.isFinite(options.maxDistance) ? options.maxDistance : 0.7;
@@ -406,19 +471,21 @@ export function initAccessibility(host) {
     translateTimer: 0,
     sign: {
       vocab: loadVocab(SIGN_KEY, 52),
+      builtin: true,
       recog: false,
       recording: null,
       live: { handCount: 0, feature: null },
-      cand: { label: '', confidence: 0, count: 0, lockLabel: '' },
+      cand: { label: '', confidence: 0, count: 0, lockLabel: '', source: '', miss: 0 },
       lastEmitAt: 0,
       lastMissingAt: 0,
     },
     lip: {
       vocab: loadVocab(LIP_KEY, 17),
+      builtin: true,
       recog: false,
       recording: null,
       live: { face: null, feature: null, mouth: null },
-      cand: { label: '', confidence: 0, count: 0, lockLabel: '' },
+      cand: { label: '', confidence: 0, count: 0, lockLabel: '', source: '', miss: 0 },
       lastEmitAt: 0,
     },
     voice: {
@@ -440,6 +507,12 @@ export function initAccessibility(host) {
 
   // ---------- 构建 DOM ----------
   const helpHtml = VOICE_COMMAND_HELP.map((g) => `<div class="a11y-help-row"><b>${escapeHtml(g.group)}</b><span>${g.items.map((it) => `<code>${escapeHtml(it)}</code>`).join('')}</span></div>`).join('');
+  const signGestureChips = Object.values(BUILTIN_SIGN_GESTURES).map((info) =>
+    `<button class="a11y-chip" type="button" data-a11y-add-text="${escapeHtml(info.word)}" title="${escapeHtml(info.shape)} → ${escapeHtml(info.word)}">${escapeHtml(info.shape)} → <b>${escapeHtml(info.word)}</b></button>`).join('');
+  const lipSyllableChips = BUILTIN_LIP_SYLLABLES.map((item) =>
+    `<button class="a11y-chip" type="button" data-a11y-add-text="${escapeHtml(item.word)}" title="${escapeHtml(item.shape)} → ${escapeHtml(item.word)}">${escapeHtml(item.shape)} → <b>${escapeHtml(item.word)}</b></button>`).join('');
+  const commonWordChips = BUILTIN_WORDS.map((word) =>
+    `<button class="a11y-chip a11y-chip-word" type="button" data-a11y-add-text="${escapeHtml(word)}">${escapeHtml(word)}</button>`).join('');
   const modal = document.createElement('div');
   modal.className = 'a11y-modal hidden';
   modal.id = 'a11yModal';
@@ -466,7 +539,14 @@ export function initAccessibility(host) {
               <h3>手语词库</h3>
               <span class="a11y-badge" id="a11ySignCapBadge">摄像头未开启</span>
             </div>
-            <p class="a11y-note">开箱不内置通用手语词库：先录入你自己 / 家人常用的手语词（每个词保持动作约 1 秒，录 5 次），识别后拼成句子再翻译。通用 CSL / ASL 句子翻译需要训练模型和数据，参考见 <code>docs/ACCESSIBILITY.md</code>。</p>
+            <details class="a11y-builtin" open>
+              <summary>内置手语词库 <span class="a11y-meta">7 个基础手势词 · 28 个常用词 · 无需训练</span></summary>
+              <label class="a11y-check"><input type="checkbox" id="a11ySignBuiltinRecog" checked /><span>启用内置手势识别（标准手型 → 常用词；你训练的自定义词优先）</span></label>
+              <div class="a11y-chips">${signGestureChips}</div>
+              <div class="a11y-builtin-words"><b>常用词</b><div class="a11y-chips">${commonWordChips}</div></div>
+              <p class="a11y-note">内置手势是 MediaPipe 标准手型与词语的沟通约定（握拳=不、张掌=请、食指=你、剪刀手=二、拇指上=好、拇指下=不好、我爱你=谢谢），不是 CSL / ASL 标准手语；句子级通用手语翻译需接入 Geo-Sign 等模型，见 <code>docs/ACCESSIBILITY.md</code>。点词卡可直接追加到右侧文字。</p>
+            </details>
+            <p class="a11y-note">自定义手语词（更准、更贴合你或家人）：录入常用词——保持动作约 1 秒，录 5 次；识别时自定义词优先于内置手势。开箱不内置通用 CSL / ASL 词库。</p>
             <div class="a11y-cap-row">
               <button class="btn primary" id="a11ySignCam" type="button">开启手势摄像头</button>
               <button class="btn ghost" id="a11ySignRecog" type="button" aria-pressed="false">开始识别</button>
@@ -494,7 +574,14 @@ export function initAccessibility(host) {
               <h3>口型词库</h3>
               <span class="a11y-badge" id="a11yLipCapBadge">摄像头未开启</span>
             </div>
-            <p class="a11y-note">通用“无声读唇成句”是研究级难题，需要数据集训练；这里做两件可靠的事：① 录入你的常用口型词（不出声，保持嘴型约 1 秒，录 5 次）；② 能发声时用“语音辅助转写”，准确率高得多。</p>
+            <details class="a11y-builtin" open>
+              <summary>内置口型词库 <span class="a11y-meta">5 个口型音节 · 28 个常用词 · 无需训练</span></summary>
+              <label class="a11y-check"><input type="checkbox" id="a11yLipBuiltinRecog" checked /><span>启用内置口型音节识别（大张=啊、圆唇=哦、微张=呃、扁唇=衣、闭唇压唇=呣；自定义口型词优先）</span></label>
+              <div class="a11y-chips">${lipSyllableChips}</div>
+              <div class="a11y-builtin-words"><b>常用词</b><div class="a11y-chips">${commonWordChips}</div></div>
+              <p class="a11y-note">口型音节是嘴型到发音 / 字的辅助，不是通用读唇成句；语音辅助转写时会暂停内置音节识别，避免把说话嘴型当成音节。点词卡可直接追加到右侧文字。</p>
+            </details>
+            <p class="a11y-note">自定义口型词（更准、可表示具体词）：不出声，保持嘴型约 1 秒，录 5 次；长句优先用“语音辅助转写”；通用无声读唇成句需要数据集和模型。</p>
             <div class="a11y-cap-row">
               <button class="btn primary" id="a11yLipCam" type="button">开启面部摄像头</button>
               <button class="btn ghost" id="a11yLipRecog" type="button" aria-pressed="false">开始识别</button>
@@ -605,10 +692,12 @@ export function initAccessibility(host) {
     signLive: $('a11ySignLive'), signCand: $('a11ySignCand'), signWord: $('a11ySignWord'), signRecord: $('a11ySignRecord'),
     signProgress: $('a11ySignProgress'), signVocab: $('a11ySignVocab'), signMeta: $('a11ySignMeta'),
     signExport: $('a11ySignExport'), signImport: $('a11ySignImport'), signImportFile: $('a11ySignImportFile'),
+    signBuiltinRecog: $('a11ySignBuiltinRecog'),
     lipCam: $('a11yLipCam'), lipRecog: $('a11yLipRecog'), lipBadge: $('a11yLipCapBadge'), lipDot: $('a11yLipDot'),
     lipLive: $('a11yLipLive'), lipCand: $('a11yLipCand'), lipWord: $('a11yLipWord'), lipRecord: $('a11yLipRecord'),
     lipProgress: $('a11yLipProgress'), lipVocab: $('a11yLipVocab'), lipMeta: $('a11yLipMeta'), lipSpeak: $('a11yLipSpeak'),
     lipExport: $('a11yLipExport'), lipImport: $('a11yLipImport'), lipImportFile: $('a11yLipImportFile'),
+    lipBuiltinRecog: $('a11yLipBuiltinRecog'),
     mouthOpen: $('a11yMouthOpen'), mouthOpenVal: $('a11yMouthOpenVal'), mouthWidth: $('a11yMouthWidth'), mouthWidthVal: $('a11yMouthWidthVal'),
     mouthRound: $('a11yMouthRound'), mouthRoundVal: $('a11yMouthRoundVal'), viseme: $('a11yViseme'),
     voiceBadge: $('a11yVoiceBadge'), voiceEngine: $('a11yVoiceEngine'), voiceLang: $('a11yVoiceLang'), voiceToggle: $('a11yVoiceToggle'),
@@ -835,7 +924,15 @@ export function initAccessibility(host) {
   }
   function resetCandidate(tab) {
     const s = state[tab];
-    s.cand = { label: '', confidence: 0, count: 0, lockLabel: '' };
+    s.cand = { label: '', confidence: 0, count: 0, lockLabel: '', source: '', miss: 0 };
+  }
+  function builtinAvailable(tab) {
+    return !!state[tab].builtin;
+  }
+  function builtinLabel(tab) {
+    return tab === 'sign'
+      ? `${Object.keys(BUILTIN_SIGN_GESTURES).length} 个内置手势词`
+      : `${BUILTIN_LIP_SYLLABLES.length} 个内置口型音节`;
   }
   function exportVocab(tab) {
     const vocab = vocabOf(tab);
@@ -926,14 +1023,21 @@ export function initAccessibility(host) {
       setStatus(`${tab === 'sign' ? '手语' : '口型'}识别已停止`);
       return;
     }
-    if (!s.vocab.length) { setStatus(`词库为空：先录入至少一个${tab === 'sign' ? '手语' : '口型'}词`); return; }
+    if (!s.vocab.length && !builtinAvailable(tab)) {
+      setStatus(`词库为空：请启用内置${tab === 'sign' ? '手势' : '口型'}识别，或先录入至少一个自定义词`);
+      return;
+    }
     const ok = await ensureTabCapture(tab);
     if (!ok) return;
     s.recog = true;
     s.recording = null;
     resetCandidate(tab);
     renderRecogButtons();
-    setStatus(`${tab === 'sign' ? '手语' : '口型'}识别中：${s.vocab.length} 个词`, 'ok');
+    const parts = [];
+    if (s.vocab.length) parts.push(`自定义 ${s.vocab.length} 个词`);
+    if (builtinAvailable(tab)) parts.push(builtinLabel(tab));
+    parts.push('常用词卡可点选');
+    setStatus(`${tab === 'sign' ? '手语' : '口型'}识别中：${parts.join(' · ')}`, 'ok');
   }
   function finishRecording(tab, rec) {
     addWordSample(tab, rec.label, rec.samples);
@@ -964,42 +1068,71 @@ export function initAccessibility(host) {
     setText(tab === 'sign' ? el.signLive : el.lipLive, `正在录入「${rec.label}」：${rec.samples.length} / ${rec.target}`);
     if (rec.samples.length >= rec.target) finishRecording(tab, rec);
   }
-  function processRecognition(tab, feature, now) {
+  function processRecognition(tab, feature, now, hand = null, face = null) {
     const s = state[tab];
     if (!s.recog || s.recording) return;
     const profile = tab === 'sign'
       ? { threshold: SIGN_THRESHOLD, maxDistance: 0.7, stable: SIGN_STABLE_FRAMES }
       : { threshold: LIP_THRESHOLD, maxDistance: 0.55, stable: LIP_STABLE_FRAMES };
+    const candEl = tab === 'sign' ? el.signCand : el.lipCand;
     const flat = flattenVocab(s.vocab);
-    if (!feature || !flat.length) {
-      if (s.cand.lockLabel) s.cand.lockLabel = '';
-      s.cand.label = '';
-      s.cand.count = 0;
-      setText(tab === 'sign' ? el.signCand : el.lipCand, '');
+    if (!feature) {
+      s.cand = { label: '', confidence: 0, count: 0, lockLabel: '', source: '', miss: 0 };
+      setText(candEl, '');
       return;
     }
-    const res = classifyVector(flat, feature, { maxDistance: profile.maxDistance });
-    if (!res || res.confidence < profile.threshold) {
+
+    // 1) 自定义词库优先（真实训练样本，置信度达标才用）
+    let picked = null;
+    let res = null;
+    if (flat.length) {
+      res = classifyVector(flat, feature, { maxDistance: profile.maxDistance });
+      if (res && res.confidence >= profile.threshold) {
+        picked = { label: res.label, confidence: res.confidence, source: 'custom' };
+      }
+    }
+    // 2) 内置手势 / 口型音节兜底（开箱可用，可在界面关闭）
+    if (!picked && builtinAvailable(tab)) {
+      if (tab === 'sign') {
+        const word = builtinSignWord(hand);
+        if (word) picked = { label: word, confidence: 0.9, source: 'builtin' };
+      } else if (!(state.voice.listening && state.voice.forTab === 'lip')) {
+        // 语音辅助转写进行中：暂停内置口型音节，避免把说话嘴型当成音节
+        const syl = builtinLipSyllable(face, feature);
+        if (syl) picked = { label: syl.word, confidence: 0.86, source: 'builtin' };
+      }
+    }
+
+    if (!picked) {
+      // 连续两帧没有任何候选：释放锁定，允许稍后重复同一个词（例如闭嘴后再做“啊”）
+      s.cand.miss = (s.cand.miss || 0) + 1;
+      if (s.cand.miss >= 2) s.cand.lockLabel = '';
       s.cand.label = '';
+      s.cand.source = '';
       s.cand.confidence = res ? res.confidence : 0;
       s.cand.count = 0;
-      setText(tab === 'sign' ? el.signCand : el.lipCand, '');
+      setText(candEl, '');
       return;
     }
-    const candEl = tab === 'sign' ? el.signCand : el.lipCand;
+    s.cand.miss = 0;
+    const confText = picked.source === 'builtin' ? '内置' : `${Math.round(picked.confidence * 100)}%`;
+
     if (s.cand.lockLabel) {
-      if (res.label !== s.cand.lockLabel) s.cand.lockLabel = '';
-      else { setText(candEl, `${res.label} · ${Math.round(res.confidence * 100)}%（已输入，换动作 / 移开后再识别）`); return; }
+      if (picked.label !== s.cand.lockLabel) s.cand.lockLabel = '';
+      else {
+        setText(candEl, `${picked.label} · ${confText}（已输入，换动作 / 移开后再识别）`);
+        return;
+      }
     }
-    if (s.cand.label === res.label) s.cand.count++;
-    else { s.cand.label = res.label; s.cand.count = 1; }
-    s.cand.confidence = res.confidence;
-    setText(candEl, `${res.label} · ${Math.round(res.confidence * 100)}%`);
+    if (s.cand.label === picked.label && s.cand.source === picked.source) s.cand.count++;
+    else { s.cand.label = picked.label; s.cand.source = picked.source; s.cand.count = 1; }
+    s.cand.confidence = picked.confidence;
+    setText(candEl, picked.source === 'builtin' ? `内置 · ${picked.label}` : `${picked.label} · ${confText}`);
     if (s.cand.count >= profile.stable && now - s.lastEmitAt >= EMIT_COOLDOWN_MS) {
-      appendText(res.label);
+      appendText(picked.label);
       s.lastEmitAt = now;
       s.cand.count = 0;
-      s.cand.lockLabel = res.label;
+      s.cand.lockLabel = picked.label;
       playFeedback(tab);
     }
   }
@@ -1040,17 +1173,19 @@ export function initAccessibility(host) {
     if (!state.sign.recog && !state.sign.recording) {
       const cap = currentCapture();
       if (!cap.camera || !hasModality(cap.mode, 'hand')) {
-        setText(el.signLive, cap.camera ? '当前是面部捕捉；点“切换为手势捕捉”或“开始识别”' : '未开启摄像头：点“开启手势摄像头”，或先录入词库');
+        setText(el.signLive, cap.camera ? '当前是面部捕捉；点“切换为手势捕捉”或“开始识别”' : '未开启摄像头：点“开启手势摄像头”，内置手势词可直接识别');
         setText(el.signCand, '');
-      } else if (!state.sign.vocab.length) setText(el.signLive, `手势已就绪（${state.sign.live.handCount} 只手）· 请先录入至少一个词`);
+      } else if (!state.sign.vocab.length && !builtinAvailable('sign')) setText(el.signLive, `手势已就绪（${state.sign.live.handCount} 只手）· 请启用内置手势或先录入至少一个自定义词`);
+      else if (!state.sign.vocab.length) setText(el.signLive, `手势已就绪（${state.sign.live.handCount} 只手）· 内置手势可用，点“开始识别”`);
       else setText(el.signLive, `手势已就绪（${state.sign.live.handCount} 只手）· 点“开始识别”`);
     }
     if (!state.lip.recog && !state.lip.recording) {
       const cap = currentCapture();
       if (!cap.camera || !hasModality(cap.mode, 'face')) {
-        setText(el.lipLive, cap.camera ? '当前是手势捕捉；点“切换为面部捕捉”或“开始识别”' : '未开启摄像头：点“开启面部摄像头”，或先录入词库');
+        setText(el.lipLive, cap.camera ? '当前是手势捕捉；点“切换为面部捕捉”或“开始识别”' : '未开启摄像头：点“开启面部摄像头”，内置口型音节可直接识别');
         setText(el.lipCand, '');
-      } else if (!state.lip.vocab.length) setText(el.lipLive, `面部已就绪（${(state.lip.live.face ? 1 : 0)} 张脸）· 请先录入至少一个口型词`);
+      } else if (!state.lip.vocab.length && !builtinAvailable('lip')) setText(el.lipLive, `面部已就绪（${(state.lip.live.face ? 1 : 0)} 张脸）· 请启用内置口型或先录入至少一个自定义词`);
+      else if (!state.lip.vocab.length) setText(el.lipLive, `面部已就绪（${(state.lip.live.face ? 1 : 0)} 张脸）· 内置口型音节可用，点“开始识别”`);
       else setText(el.lipLive, `面部已就绪（${(state.lip.live.face ? 1 : 0)} 张脸）· 点“开始识别”`);
     }
   }
@@ -1082,7 +1217,7 @@ export function initAccessibility(host) {
       state.sign.live.handCount = handList.length;
       state.sign.live.feature = feat;
       processTraining('sign', feat, now);
-      processRecognition('sign', feat, now);
+      processRecognition('sign', feat, now, ordered[0] || null, null);
       if (state.open && state.tab === 'sign') {
         captureForTab('sign');
         if (state.sign.recording) {
@@ -1090,7 +1225,11 @@ export function initAccessibility(host) {
           if (!feat) setText(el.signLive, `正在录入「${rec.label}」：没检测到手，请把手放进画面…`);
         } else if (state.sign.recog) {
           if (!feat) setText(el.signLive, '识别中：请把手放进画面做词库里的动作…');
-          else setText(el.signLive, `识别中 · 手 ${handList.length} 只 · 候选：${state.sign.cand.label || '—'}（${Math.round((state.sign.cand.confidence || 0) * 100)}%）`);
+          else {
+            const c = state.sign.cand;
+            const candText = c.label ? (c.source === 'builtin' ? `内置 ${c.label}` : `${c.label}（${Math.round((c.confidence || 0) * 100)}%）`) : '—';
+            setText(el.signLive, `识别中 · 手 ${handList.length} 只 · 候选：${candText}`);
+          }
         }
       }
     }
@@ -1101,7 +1240,7 @@ export function initAccessibility(host) {
       state.lip.live.feature = feat;
       updateMouthUI(face, feat, now);
       processTraining('lip', feat, now);
-      processRecognition('lip', feat, now);
+      processRecognition('lip', feat, now, null, face);
       if (state.open && state.tab === 'lip') {
         captureForTab('lip');
         if (state.lip.recording) {
@@ -1109,7 +1248,11 @@ export function initAccessibility(host) {
           if (!feat) setText(el.lipLive, `正在录入「${rec.label}」：没检测到脸，请把脸放进画面…`);
         } else if (state.lip.recog) {
           if (!feat) setText(el.lipLive, '识别中：请把脸放进画面并做出词库里的嘴型…');
-          else setText(el.lipLive, `识别中 · 候选：${state.lip.cand.label || '—'}（${Math.round((state.lip.cand.confidence || 0) * 100)}%）`);
+          else {
+            const c = state.lip.cand;
+            const candText = c.label ? (c.source === 'builtin' ? `内置 ${c.label}` : `${c.label}（${Math.round((c.confidence || 0) * 100)}%）`) : '—';
+            setText(el.lipLive, `识别中 · 候选：${candText}`);
+          }
         }
       }
     }
@@ -1410,6 +1553,14 @@ export function initAccessibility(host) {
   document.getElementById('a11yConsoleBtn')?.addEventListener('click', () => open('sign'));
   el.close?.addEventListener('click', close);
   modal.addEventListener('mousedown', (event) => { if (event.target === modal) close(); });
+  modal.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-a11y-add-text]');
+    if (!chip) return;
+    const word = chip.dataset.a11yAddText || '';
+    if (!word) return;
+    appendText(word);
+    setStatus(`已追加：${word}`);
+  });
   el.tabs.forEach((b) => b.addEventListener('click', () => setTab(b.dataset.a11yTab)));
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && state.open) {
@@ -1431,6 +1582,16 @@ export function initAccessibility(host) {
   el.signVocab?.addEventListener('click', handleVocabClick);
   el.signExport?.addEventListener('click', () => exportVocab('sign'));
   el.signImport?.addEventListener('click', () => el.signImportFile?.click());
+  el.signBuiltinRecog?.addEventListener('change', () => {
+    state.sign.builtin = !!el.signBuiltinRecog.checked;
+    if (state.sign.recog && !state.sign.vocab.length && !state.sign.builtin) {
+      state.sign.recog = false;
+      resetCandidate('sign');
+      renderRecogButtons();
+    }
+    renderCaptureState();
+    setStatus(state.sign.builtin ? '已启用内置手势识别（自定义词优先）' : '已关闭内置手势识别：只用自定义词（点词卡仍可追加）');
+  });
   // 口型
   el.lipCam?.addEventListener('click', async () => {
     if (!(await ensureTabCapture('lip'))) return;
@@ -1443,6 +1604,16 @@ export function initAccessibility(host) {
   el.lipVocab?.addEventListener('click', handleVocabClick);
   el.lipExport?.addEventListener('click', () => exportVocab('lip'));
   el.lipImport?.addEventListener('click', () => el.lipImportFile?.click());
+  el.lipBuiltinRecog?.addEventListener('change', () => {
+    state.lip.builtin = !!el.lipBuiltinRecog.checked;
+    if (state.lip.recog && !state.lip.vocab.length && !state.lip.builtin) {
+      state.lip.recog = false;
+      resetCandidate('lip');
+      renderRecogButtons();
+    }
+    renderCaptureState();
+    setStatus(state.lip.builtin ? '已启用内置口型音节识别（自定义词优先）' : '已关闭内置口型音节识别：只用自定义口型词（点词卡仍可追加）');
+  });
   el.lipSpeak?.addEventListener('click', () => {
     if (state.voice.listening || state.voice.starting) { stopVoice(); return; }
     state.voice.forTab = 'lip';
@@ -1520,6 +1691,18 @@ export function initAccessibility(host) {
         classifyVector,
         extractSignFeatures,
         extractMouthFeatures,
+        builtinSignWord,
+        builtinLipSyllable,
+        BUILTIN_SIGN_GESTURES,
+        BUILTIN_LIP_SYLLABLES,
+        BUILTIN_WORDS,
+        setBuiltin: (tab, on) => {
+          if (tab !== 'sign' && tab !== 'lip') return;
+          state[tab].builtin = !!on;
+          const box = tab === 'sign' ? el.signBuiltinRecog : el.lipBuiltinRecog;
+          if (box) box.checked = !!on;
+          renderCaptureState();
+        },
         addWord: (tab, label, samples) => addWordSample(tab, label, samples),
         clearVocab: (tab) => { const v = vocabOf(tab); v.length = 0; saveVocabOf(tab); resetCandidate(tab); },
         lastCommand: () => state.voice.lastCommand,

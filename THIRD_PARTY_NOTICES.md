@@ -39,7 +39,7 @@ Apache-2.0 全文在 `vendor/tasks-vision/LICENSE`；上游：<https://github.co
 | Windows `System.Speech`（SAPI）语音识别 | Windows / .NET Framework 系统组件 | 本地离线语音转文字与语音命令（`scripts/voice_listen.ps1`，经本地桥启动）；不随仓库分发，识别器取决于系统已安装语言包 |
 | Node.js / Python / Chrome / Edge | 各自许可 | 用户本机环境，不随仓库分发 |
 
-MOS 自己的代码（包括无障碍工作台的 `src/accessibility.js` / `src/accessibility.css`、`scripts/voice_listen.ps1`、`bridge/system.ps1`、`server.mjs` 的 `/translate` 代理）适用项目 MIT；`voice_listen.ps1` 调用 Windows 系统组件 `System.Speech`；`/translate` 只在用户开启在线翻译时把文本转发给第三方 MyMemory。`docs/ACCESSIBILITY.md` 里的 Geo-Sign、sign.mt、LipNet、VSDLM、AV-HuBERT、Vosk、Argos Translate 等参考项目均未随仓库分发或并入代码。
+MOS 自己的代码（包括无障碍工作台的 `src/accessibility.js` / `src/accessibility.css`、`scripts/voice_listen.ps1`、`bridge/system.ps1`、`server.mjs` 的 `/translate` 代理）适用项目 MIT；`voice_listen.ps1` 调用 Windows 系统组件 `System.Speech`；`/translate` 只在用户开启在线翻译时把文本转发给第三方 MyMemory。内置手势词表使用 MediaPipe GestureRecognizer 的标准手型类别（Apache-2.0 运行库输出的手势名）映射到项目自定义的常用词；内置口型音节与常用词卡是项目自身的数据。`docs/ACCESSIBILITY.md` 里的 Geo-Sign、sign.mt、LipNet、VSDLM、AV-HuBERT、Vosk、Argos Translate 等参考项目均未随仓库分发或并入代码。
 
 ## 不包含在仓库里的东西
 

@@ -241,6 +241,23 @@ let micData = null;
 let audioLevel = 0;
 
 const cssSize = { w: window.innerWidth, h: window.innerHeight, dpr: Math.min(2, window.devicePixelRatio || 1) };
+// 叠加层只画骨架：DPR 上限 1.5、约 36fps 重绘，并隐藏时释放画布内存
+const OVERLAY_MAX_DPR = 1.5;
+const OVERLAY_DRAW_MS = 28;
+let overlayDpr = Math.min(OVERLAY_MAX_DPR, cssSize.dpr);
+let overlayLastDrawAt = 0;
+let overlayHasContent = false;
+
+// 指针 / 圆环发送节流：从 28ms / 33ms 收紧到约 60Hz / 50Hz，减少空气鼠标“拖尾”
+const CURSOR_MOVE_INTERVAL_MS = 16;
+const OVERLAY_PUSH_INTERVAL_MS = 20;
+// 手停在原地时更强平滑抑制抖动；快速移动时快速跟随（减少一帧以上的跟随延迟）
+function cursorSmoothAlpha(motionPx) {
+  if (motionPx > 24) return 0.92;
+  if (motionPx > 10) return 0.86;
+  if (motionPx > 4) return 0.74;
+  return 0.6;
+}
 
 /* ============================================================
  *  UI 构建
@@ -548,7 +565,8 @@ function visionFlags() {
   return {
     doHands: cameraOn && wantsHands,
     doFace: cameraOn && wantsFace,
-    faceEvery: 1,
+    // 融合模式面部每 2 帧跑一次；纯面部模式仍每帧（Live2D / 多脸不受影响）
+    faceEvery: mode === 'fusion' ? 2 : 1,
     interval: resultInterval,
   };
 }
@@ -2494,7 +2512,7 @@ function overlayPush(force = false) {
   ringOverlay.visible = true;
   ringOverlay.style = state.gesturePreset === 'pointer' ? 'pointer' : 'mouse';
   ringOverlay.moving = now - ringOverlay.lastMoveAt < 140;
-  if (!force && now - ringOverlay.lastSentAt < 33) return;
+  if (!force && now - ringOverlay.lastSentAt < OVERLAY_PUSH_INTERVAL_MS) return;
   ringOverlay.lastSentAt = now;
   ringOverlay.sentVisible = true;
   overlaySend({
@@ -2699,12 +2717,13 @@ function updatePointerGlobal(now) {
       ringOverlay.lastMoveAt = now;
       if (!bridgeSendMouse({ action: 'move', x: Math.round(nx * 10000) / 10000, y: Math.round(ny * 10000) / 10000 })) pointerBridgeWarn();
     } else {
-      nx = pointerGlobal.x + (tipSp.x - pointerGlobal.x) * 0.65;
-      ny = pointerGlobal.y + (tipSp.y - pointerGlobal.y) * 0.65;
+      const alpha = cursorSmoothAlpha(chosen ? chosen.motion : 0);
+      nx = pointerGlobal.x + (tipSp.x - pointerGlobal.x) * alpha;
+      ny = pointerGlobal.y + (tipSp.y - pointerGlobal.y) * alpha;
       const delta = Math.hypot((nx - pointerGlobal.x) * cssSize.w, (ny - pointerGlobal.y) * cssSize.h);
       pointerGlobal.x = nx;
       pointerGlobal.y = ny;
-      if (delta > 0.25 && now - pointerGlobal.lastMoveAt >= 28) {
+      if (delta > 0.25 && now - pointerGlobal.lastMoveAt >= CURSOR_MOVE_INTERVAL_MS) {
         pointerGlobal.lastMoveAt = now;
         ringOverlay.lastMoveAt = now;
         if (!bridgeSendMouse({ action: 'move', x: Math.round(nx * 10000) / 10000, y: Math.round(ny * 10000) / 10000 })) pointerBridgeWarn();
@@ -2808,6 +2827,10 @@ window.addEventListener('beforeunload', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
+    // 窗口隐藏 / 最小化（例如用空气鼠标控制别的程序）时释放叠加层画布，恢复可见再重建
+    try { overlay.width = 1; overlay.height = 1; } catch {}
+    overlayHasContent = false;
+    overlayLastDrawAt = 0;
     // 轨道泵在后台仍持续检测并驱动鼠标：不要松开左键，也不要把状态说成“检测已暂停”
     if (state.tracking && trackPumpActive) {
       setStatus('后台检测中：手保持在摄像头画面内，空气鼠标可继续控制前台程序', 'ok');
@@ -2817,8 +2840,9 @@ document.addEventListener('visibilitychange', () => {
     hidePointerInteraction();
     // 没有轨道泵时（环境不支持 / 尚未就绪），后台 rAF 会暂停
     if (state.tracking) setStatus('MOS 窗口已隐藏：当前环境无法后台检测，请恢复窗口；桌面外壳通常可后台运行', 'error');
-  } else if (state.tracking) {
-    setStatus(`${labelOfMode(state.mode)} · ${delegateLabel(state.mode)}`);
+  } else {
+    resizeOverlay();
+    if (state.tracking) setStatus(`${labelOfMode(state.mode)} · ${delegateLabel(state.mode)}`);
   }
 });
 
@@ -2961,7 +2985,7 @@ function updateSystemMouse(now) {
         systemMouse.dragging = true;
         const nx = clamp(systemMouse.dragAnchor.baseX + dx, 0, 1);
         const ny = clamp(systemMouse.dragAnchor.baseY + dy, 0, 1);
-        if (now - systemMouse.lastMoveAt >= 28) {
+        if (now - systemMouse.lastMoveAt >= CURSOR_MOVE_INTERVAL_MS) {
           systemMouse.x = nx;
           systemMouse.y = ny;
           systemMouse.hasPos = true;
@@ -2977,10 +3001,11 @@ function updateSystemMouse(now) {
       systemMouse.y = tipSp.y;
       systemMouse.hasPos = true;
     } else {
-      systemMouse.x += (tipSp.x - systemMouse.x) * 0.65;
-      systemMouse.y += (tipSp.y - systemMouse.y) * 0.65;
+      const alpha = cursorSmoothAlpha(chosen ? chosen.motion : 0);
+      systemMouse.x += (tipSp.x - systemMouse.x) * alpha;
+      systemMouse.y += (tipSp.y - systemMouse.y) * alpha;
     }
-    if (now - systemMouse.lastMoveAt >= 28) {
+    if (now - systemMouse.lastMoveAt >= CURSOR_MOVE_INTERVAL_MS) {
       systemMouse.lastMoveAt = now;
       ringOverlay.lastMoveAt = now;
       if (!bridgeSendMouse({ action: 'move', x: Math.round(systemMouse.x * 10000) / 10000, y: Math.round(systemMouse.y * 10000) / 10000 })) mouseBridgeWarn();
@@ -3044,8 +3069,18 @@ function updateSwitches(now) {
  *  叠加层：手 / 脸关键点
  * ============================================================ */
 function resizeOverlay() {
-  overlay.width = Math.round(cssSize.w * cssSize.dpr);
-  overlay.height = Math.round(cssSize.h * cssSize.dpr);
+  overlayDpr = Math.min(OVERLAY_MAX_DPR, cssSize.dpr);
+  const w = Math.max(1, Math.round(cssSize.w * overlayDpr));
+  const h = Math.max(1, Math.round(cssSize.h * overlayDpr));
+  if (overlay.width === w && overlay.height === h) return;
+  overlay.width = w;
+  overlay.height = h;
+  overlayHasContent = false;
+  overlayLastDrawAt = 0;
+  try {
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, w, h);
+  } catch {}
 }
 
 const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
@@ -3106,12 +3141,14 @@ function drawFaceOverlay() {
     };
     octx.save();
     octx.fillStyle = 'rgba(196, 74, 124, 0.32)';
-    for (let i = 0; i < lm.length; i += 8) {
+    // 合批到一条路径：每 10 个点画一个点，减少 Canvas 状态切换与 fill 调用
+    octx.beginPath();
+    for (let i = 0; i < lm.length; i += 10) {
       const p = map(lm[i]);
-      octx.beginPath();
+      octx.moveTo(p.x + 0.9, p.y);
       octx.arc(p.x, p.y, 0.9, 0, Math.PI * 2);
-      octx.fill();
     }
+    octx.fill();
     octx.beginPath();
     FACE_OVAL.forEach((idx, k) => {
       const p = map(lm[idx]);
@@ -3123,12 +3160,14 @@ function drawFaceOverlay() {
     octx.lineWidth = 1.2;
     octx.stroke();
     octx.fillStyle = '#c73977';
+    octx.beginPath();
     for (const idx of [468, 473]) {
+      if (!lm[idx]) continue; // 部分配置只输出 468 点（无虹膜），避免读 undefined 中断渲染循环
       const p = map(lm[idx]);
-      octx.beginPath();
+      octx.moveTo(p.x + 2.6, p.y);
       octx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
-      octx.fill();
     }
+    octx.fill();
     const nose = map(lm[1]);
     octx.font = '11px "JetBrains Mono", ui-monospace, monospace';
     octx.fillStyle = 'rgba(130, 48, 78, 0.8)';
@@ -3137,13 +3176,24 @@ function drawFaceOverlay() {
   }
 }
 
-function drawOverlay() {
+function drawOverlay(now = performance.now()) {
   const pageId = PAGES[state.page].id;
   // 这些页面的叠加层被 CSS 隐藏，不需要每帧清空和重画
   if (pageId === 'live2d' || pageId === 'particles') return;
-  octx.setTransform(cssSize.dpr, 0, 0, cssSize.dpr, 0, 0);
+  const scale = overlayDpr || cssSize.dpr;
+  if (!state.skeleton || state.mode === IDLE_MODE) {
+    if (!overlayHasContent) return;
+    octx.setTransform(scale, 0, 0, scale, 0, 0);
+    octx.clearRect(0, 0, cssSize.w, cssSize.h);
+    overlayHasContent = false;
+    return;
+  }
+  // 检测结果约 30fps；骨架叠加层无需 60fps 重画，节流可降低主线程占用，让鼠标 / Live2D 更跟手
+  if (state.tracking && now - overlayLastDrawAt < OVERLAY_DRAW_MS) return;
+  overlayLastDrawAt = now;
+  octx.setTransform(scale, 0, 0, scale, 0, 0);
   octx.clearRect(0, 0, cssSize.w, cssSize.h);
-  if (!state.skeleton) return;
+  overlayHasContent = true;
   if (state.mode === 'face' || state.mode === 'fusion') drawFaceOverlay();
   if (state.mode === 'hand' || state.mode === 'fusion') drawHandsOverlay();
 }
@@ -3581,7 +3631,7 @@ function frame(now) {
   detectIfNeeded(now);
   checkDetectionWatchdog(now);
 
-  drawOverlay();
+  drawOverlay(now);
   updateHud(now);
   updatePanels(now);
 
@@ -3705,6 +3755,18 @@ window.__demo = {
   get worker() { return { ready: vision.ready, features: { ...vision.features }, delegates: { ...vision.delegates }, busy: vision.busy, generation: featureGeneration }; },
   get service() { return { feature: vision.feature, ready: vision.ready, busy: vision.busy, features: { ...vision.features }, delegates: { ...vision.delegates }, lastEvent: vision.lastEvent, lastError: vision.lastError }; },
   get detect() { return { resultCount: visionResultCount, lastResultAt, resultSeen, trackActive: trackPumpActive, gap: visionResultGap, visibility: document.visibilityState }; },
+  get fps() { return Math.round(renderFps); },
+  get perf() {
+    return {
+      fps: Math.round(renderFps),
+      detectGap: Math.round(visionResultGap * 10) / 10,
+      resultInterval,
+      overlayDpr,
+      overlay: { w: overlay.width, h: overlay.height },
+      hands: activeHands.length,
+      faces: activeFaces.length,
+    };
+  },
   activateMode,
   terminateVisionWorker,
   applyPage,

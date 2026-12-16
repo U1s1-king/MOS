@@ -24,6 +24,8 @@ let workW = 455;
 let workH = 256;
 let workCanvas = null;
 let workCtx = null;
+let frameCount = 0;
+let lastFaces = [];
 
 self.onmessage = async (event) => {
   const msg = event.data;
@@ -79,6 +81,7 @@ self.onmessage = async (event) => {
   }
 
   if (msg.type === 'frame') {
+    frameCount++;
     const vf = msg.videoFrame || null;
     let bitmap = msg.bitmap || null;
     const out = { type: 'result', seq: msg.seq, ts: msg.ts };
@@ -92,7 +95,19 @@ self.onmessage = async (event) => {
         bitmap = workCanvas.transferToImageBitmap();
       }
       if (hands && msg.doHands) out.hands = hands.detect(bitmap, msg.ts);
-      if (face && msg.doFace) out.faces = face.detect(bitmap, msg.ts);
+      if (face && msg.doFace) {
+        // 融合模式默认每 2 帧跑一次面部（手部每帧都跑）：手部动作 / 空气鼠标优先，
+        // 跳过面部推理的帧不重发 478 点，主线程继续复用上一帧的脸，省算力也省结构化克隆。
+        const every = Math.max(1, Number(control.faceEvery) || 1);
+        const runFace = every <= 1 || !lastFaces.length || frameCount % every === 0;
+        if (runFace) {
+          lastFaces = face.detect(bitmap, msg.ts) || [];
+          out.faces = lastFaces;
+          out.faceFresh = true;
+        } else {
+          out.faceFresh = false;
+        }
+      }
     } catch (err) {
       out.error = String((err && err.message) || err);
     }

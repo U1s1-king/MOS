@@ -4,6 +4,7 @@ import puppeteer from 'puppeteer-core';
 import {
   parseVoiceCommand, offlineTranslate, extractSignFeatures, extractMouthFeatures,
   classifyVector, describeMouth, flattenVocab, PHRASE_PAIRS,
+  builtinSignWord, builtinLipSyllable, BUILTIN_SIGN_GESTURES, BUILTIN_LIP_SYLLABLES, BUILTIN_WORDS,
 } from '../src/accessibility.js';
 
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -83,6 +84,24 @@ let unitSummary = null;
   assert.equal(cls.label, '你好');
   assert.ok(cls.confidence > 0.9, `同向量应高置信：${JSON.stringify(cls)}`);
   assert.equal(classifyVector([], f1), null);
+  // 内置基础手势 / 口型音节：开箱即可识别，非 CSL 标准手语
+  assert.equal(Object.keys(BUILTIN_SIGN_GESTURES).length, 7);
+  assert.equal(BUILTIN_LIP_SYLLABLES.length, 5);
+  assert.ok(BUILTIN_WORDS.length >= 24);
+  assert.equal(builtinSignWord({ gesture: 'Thumb_Up', gestureScore: 0.9 }), '好');
+  assert.equal(builtinSignWord({ gesture: 'Closed_Fist', gestureScore: 0.9 }), '不');
+  assert.equal(builtinSignWord({ gesture: 'Thumb_Up', gestureScore: 0.3 }), '', '手势置信度低时不触发内置手势');
+  assert.equal(builtinSignWord({ gesture: 'None', gestureScore: 0.99 }), '');
+  const fBig = { ...face, blends: { jawOpen: 0.8, mouthPucker: 0, mouthFunnel: 0, mouthSmileLeft: 0.1, mouthSmileRight: 0.1 } };
+  assert.equal(builtinLipSyllable(fBig, extractMouthFeatures(fBig)).word, '啊');
+  const fRound = { ...face, blends: { jawOpen: 0.1, mouthPucker: 0.6, mouthFunnel: 0, mouthSmileLeft: 0.1, mouthSmileRight: 0.1 } };
+  assert.equal(builtinLipSyllable(fRound, extractMouthFeatures(fRound)).word, '哦');
+  const fFlat = { ...face, blends: { jawOpen: 0.15, mouthPucker: 0, mouthFunnel: 0, mouthSmileLeft: 0.6, mouthSmileRight: 0.6 } };
+  assert.equal(builtinLipSyllable(fFlat, extractMouthFeatures(fFlat)).word, '衣');
+  const fClosed = { ...face, blends: { jawOpen: 0.04, mouthPucker: 0, mouthFunnel: 0, mouthClose: 0.7, mouthSmileLeft: 0.1, mouthSmileRight: 0.1 } };
+  assert.equal(builtinLipSyllable(fClosed, extractMouthFeatures(fClosed)).word, '呣');
+  const fIdle = { ...face, blends: { jawOpen: 0.04, mouthPucker: 0, mouthFunnel: 0, mouthSmileLeft: 0.1, mouthSmileRight: 0.1 } };
+  assert.equal(builtinLipSyllable(fIdle, extractMouthFeatures(fIdle)), null, '静息闭唇不应触发内置口型音节');
   unitSummary = { commands: cases.length, phrases: PHRASE_PAIRS.length, signDiff: shiftDiff, mouth: mouthInfo.viseme };
 }
 
@@ -162,7 +181,74 @@ await page.evaluate(() => {
   window.__a11yTick = (offset = 0) => {
     window.__demo.accessibility.tick(performance.now() + offset);
   };
+  window.__a11yGestureHand = (gesture = 'Thumb_Up', score = 0.9, variant = 0) => ({
+    key: 'Right0', source: 'mediapipe', handedness: 'Right',
+    gesture, gestureScore: score, pinch: 0.9, openness: 0.7,
+    longCount: variant === 0 ? 1 : 0, fingerCount: variant === 0 ? 1 : 0,
+    fingerStates: variant === 0
+      ? { thumb: false, index: true, middle: false, ring: false, pinky: false }
+      : { thumb: true, index: false, middle: false, ring: false, pinky: false },
+    palm: { x: variant === 0 ? 0.5 : 0.2, y: variant === 0 ? 0.5 : 0.6 },
+    landmarks: variant === 0
+      ? Array.from({ length: 21 }, (_, i) => ({ x: 0.5 + 0.01 * i, y: 0.4 + 0.004 * i, z: 0 }))
+      : Array.from({ length: 21 }, (_, i) => ({ x: 0.15 + 0.03 * Math.sin(i * 1.3), y: 0.85 - 0.025 * i, z: 0 })),
+  });
 });
+
+// --- 内置手语 / 口型词库：开箱有词卡 + 基础手势 / 口型音节，无需训练 ---
+const builtinUi = await page.evaluate(() => ({
+  signChips: document.querySelectorAll('[data-a11y-pane="sign"] .a11y-chip').length,
+  lipChips: document.querySelectorAll('[data-a11y-pane="lip"] .a11y-chip').length,
+  signOn: document.getElementById('a11ySignBuiltinRecog')?.checked,
+  lipOn: document.getElementById('a11yLipBuiltinRecog')?.checked,
+  detailsOpen: document.querySelector('#a11yModal details.a11y-builtin')?.open,
+  signText: document.querySelector('[data-a11y-pane="sign"] .a11y-builtin')?.textContent || '',
+  lipText: document.querySelector('[data-a11y-pane="lip"] .a11y-builtin')?.textContent || '',
+}));
+assert.equal(builtinUi.signChips, 7 + BUILTIN_WORDS.length, '手语页应有 7 个基础手势词 + 常用词卡');
+assert.equal(builtinUi.lipChips, 5 + BUILTIN_WORDS.length, '口型页应有 5 个口型音节 + 常用词卡');
+assert.equal(builtinUi.signOn, true);
+assert.equal(builtinUi.lipOn, true);
+assert.equal(builtinUi.detailsOpen, true);
+assert.ok(builtinUi.signText.includes('内置手语词库') && builtinUi.signText.includes('谢谢'));
+assert.ok(builtinUi.lipText.includes('内置口型词库') && builtinUi.lipText.includes('啊'));
+
+// 点内置词卡直接追加
+await page.evaluate(() => document.querySelector('[data-a11y-pane="sign"] [data-a11y-add-text="谢谢"]').click());
+await sleep(120);
+assert.ok((await page.evaluate(() => document.getElementById('a11yText').value)).includes('谢谢'), '点内置词卡应追加文字');
+await page.evaluate(() => { const t = document.getElementById('a11yText'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); });
+await sleep(100);
+
+// 无自定义词也能开始内置手势识别：竖大拇指 → 好
+await page.evaluate(() => {
+  window.__demo.hands = [window.__a11yGestureHand('Thumb_Up', 0.9, 0)];
+  window.__a11yTick();
+  document.getElementById('a11ySignRecog').click();
+});
+await sleep(350);
+assert.equal(await page.evaluate(() => window.__demo.accessibility.state.sign.recog), true, '有内置手势时无需先录自定义词');
+for (let i = 0; i < 8; i++) {
+  await page.evaluate((i) => { window.__demo.hands = [window.__a11yGestureHand('Thumb_Up', 0.9, 0)]; window.__a11yTick(i * 130); }, i);
+  await sleep(25);
+}
+await sleep(120);
+let builtinRec = await page.evaluate(() => ({
+  text: document.getElementById('a11yText').value,
+  cand: document.getElementById('a11ySignCand').textContent,
+  live: document.getElementById('a11ySignLive').textContent,
+}));
+assert.ok(builtinRec.text.includes('好'), `内置竖大拇指应识别为“好”：${JSON.stringify(builtinRec)}`);
+assert.match(builtinRec.cand, /内置/);
+await page.evaluate(() => {
+  document.getElementById('a11ySignRecog').click();
+  window.__demo.hands = [];
+  window.__a11yTick();
+  const t = document.getElementById('a11yText');
+  t.value = '';
+  t.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await sleep(180);
 
 // --- 手语：录入「你好」→ 识别 → 文字 ---
 await page.evaluate(() => {
@@ -202,6 +288,26 @@ await page.screenshot({ path: 'test/shots/112-a11y-sign.png' });
 await page.evaluate(() => document.querySelector('#a11ySignVocab [data-a11y-add]').click());
 await sleep(80);
 assert.ok((await page.evaluate(() => document.getElementById('a11yText').value)).includes('你好'));
+
+// 自定义词优先；手型与自定义词不匹配时，内置手势兜底（竖大拇指 → 好）
+await page.evaluate(() => {
+  window.__demo.hands = [window.__a11yGestureHand('Thumb_Up', 0.9, 1)];
+  window.__a11yTick(3000);
+});
+await sleep(80);
+for (let i = 0; i < 8; i++) {
+  await page.evaluate((i) => { window.__demo.hands = [window.__a11yGestureHand('Thumb_Up', 0.9, 1)]; window.__a11yTick(3000 + i * 130); }, i);
+  await sleep(25);
+}
+await sleep(120);
+const fallback = await page.evaluate(() => ({
+  text: document.getElementById('a11yText').value,
+  cand: document.getElementById('a11ySignCand').textContent,
+  live: document.getElementById('a11ySignLive').textContent,
+}));
+assert.ok(fallback.text.includes('你好'), '自定义词仍应保留');
+assert.ok(fallback.text.includes('好'), `不匹配自定义词时应回退内置手势：${JSON.stringify(fallback)}`);
+assert.match(fallback.cand, /内置/);
 
 // --- 口型：录入「谢谢」→ 识别 → 文字 + 口型指标 ---
 await page.evaluate(() => document.querySelector('[data-a11y-tab="lip"]').click());
@@ -252,6 +358,26 @@ let lipRec = await page.evaluate(() => ({
 assert.equal(lipRec.recog, true);
 assert.ok(lipRec.text.includes('谢谢'), `口型识别结果应进入文字：${JSON.stringify(lipRec)}`);
 await page.screenshot({ path: 'test/shots/113-a11y-lip.png' });
+
+// 不匹配自定义口型词时，内置口型音节兜底：大张嘴 → 啊
+await page.evaluate(() => {
+  window.__demo.faces = [window.__a11yFace(0.8, 0.15, 0)];
+  window.__a11yTick(3000);
+});
+await sleep(80);
+for (let i = 0; i < 9; i++) {
+  await page.evaluate((i) => { window.__demo.faces = [window.__a11yFace(0.8, 0.15, 0)]; window.__a11yTick(3000 + i * 130); }, i);
+  await sleep(25);
+}
+await sleep(120);
+const lipBuiltin = await page.evaluate(() => ({
+  text: document.getElementById('a11yText').value,
+  cand: document.getElementById('a11yLipCand').textContent,
+  live: document.getElementById('a11yLipLive').textContent,
+}));
+assert.ok(lipBuiltin.text.includes('谢谢'), '自定义口型结果仍应保留');
+assert.ok(lipBuiltin.text.includes('啊'), `内置口型音节应兜底：${JSON.stringify(lipBuiltin)}`);
+assert.match(lipBuiltin.cand, /内置/);
 
 // --- 翻译：离线短语库双向 ---
 await page.evaluate(() => {

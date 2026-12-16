@@ -144,21 +144,25 @@ export class HandTracker {
       const handed = (result.handedness?.[h]?.[0]?.categoryName) || (h === 0 ? 'Right' : 'Left');
       const key = handed + h;
       const prev = this.smooth.get(key);
-      const pts = new Array(21);
+      // 复用上一帧的点对象 / 数组，避免每个结果分配 21 个新对象（降低 GC 与内存抖动）
+      const pts = prev && prev.length === 21 ? prev : new Array(21);
       // 手部平滑时间常数略短一些，让 VRM 手指和翻页手感更跟手
       const alpha = 1 - Math.exp(-dt / 0.04);
       for (let i = 0; i < 21; i++) {
         const r = raw[i];
-        if (!r) { pts[i] = { x: 0.5, y: 0.5, z: 0 }; continue; }
+        let p = pts[i];
+        if (!r) {
+          if (!p) p = pts[i] = { x: 0.5, y: 0.5, z: 0 };
+          else { p.x = 0.5; p.y = 0.5; p.z = 0; }
+          continue;
+        }
+        if (!p) p = pts[i] = { x: 0, y: 0, z: 0 };
         if (prev && prev[i]) {
-          const p = prev[i];
-          pts[i] = {
-            x: p.x + (r.x - p.x) * alpha,
-            y: p.y + (r.y - p.y) * alpha,
-            z: (p.z || 0) + ((r.z || 0) - (p.z || 0)) * alpha,
-          };
+          p.x += (r.x - p.x) * alpha;
+          p.y += (r.y - p.y) * alpha;
+          p.z += ((r.z || 0) - p.z) * alpha;
         } else {
-          pts[i] = { x: r.x, y: r.y, z: r.z || 0 };
+          p.x = r.x; p.y = r.y; p.z = r.z || 0;
         }
       }
       nextSmooth.set(key, pts);
@@ -390,7 +394,8 @@ export class FaceTracker {
       return [];
     }
 
-    const alpha = 1 - Math.exp(-dt / 0.045);
+    // 面部平滑略加快，让 lipsync / 头部跟随更跟手；Kalidokit 与 Live2D 侧还有平滑兜底
+    const alpha = 1 - Math.exp(-dt / 0.035);
     const prevFaces = this.faces || [];
     const used = new Array(prevFaces.length).fill(false);
     const faces = [];
@@ -418,22 +423,24 @@ export class FaceTracker {
       const prev = best >= 0 ? prevFaces[best] : null;
       if (best >= 0) used[best] = true;
 
-      const pts = new Array(raw.length);
+      // 命中上一帧轨迹时复用 478 个关键点对象与 blends 对象，避免每帧 ~500 次分配
+      const pts = prev && Array.isArray(prev.landmarks) && prev.landmarks.length === raw.length
+        ? prev.landmarks
+        : new Array(raw.length);
       for (let i = 0; i < raw.length; i++) {
         const r = raw[i];
-        const pp = prev && prev.landmarks[i];
-        if (pp) {
-          pts[i] = {
-            x: pp.x + (r.x - pp.x) * alpha,
-            y: pp.y + (r.y - pp.y) * alpha,
-            z: (pp.z || 0) + ((r.z || 0) - (pp.z || 0)) * alpha,
-          };
+        let pp = pts[i];
+        if (!pp) pp = pts[i] = { x: 0, y: 0, z: 0 };
+        if (prev && prev.landmarks === pts) {
+          pp.x += (r.x - pp.x) * alpha;
+          pp.y += (r.y - pp.y) * alpha;
+          pp.z += ((r.z || 0) - pp.z) * alpha;
         } else {
-          pts[i] = { x: r.x, y: r.y, z: r.z || 0 };
+          pp.x = r.x; pp.y = r.y; pp.z = r.z || 0;
         }
       }
 
-      const blends = {};
+      const blends = prev && prev.blends ? prev.blends : {};
       for (const c of result.faceBlendshapes?.[fi]?.categories || []) {
         blends[c.categoryName] = c.score;
       }

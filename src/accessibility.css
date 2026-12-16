@@ -299,6 +299,61 @@ body.obs-mode .a11y-modal { display: none !important; }
   background: rgba(255, 252, 253, 0.75);
   scrollbar-width: thin;
 }
+
+/* 内置词库：基础手势 / 口型音节 / 常用词卡 */
+.a11y-builtin {
+  margin: 6px 0 9px;
+  padding: 8px 11px 9px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 250, 252, 0.86);
+}
+.a11y-builtin > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--deep);
+  outline: none;
+  user-select: none;
+}
+.a11y-builtin > summary::-webkit-details-marker { display: none; }
+.a11y-builtin > summary::before {
+  content: '▸';
+  font-size: 11px;
+  color: var(--accent);
+  transition: transform 0.15s ease;
+}
+.a11y-builtin[open] > summary::before { transform: rotate(90deg); }
+.a11y-builtin > summary .a11y-meta { font-weight: 500; }
+.a11y-builtin > .a11y-check { margin: 7px 0 6px; font-size: 11px; }
+.a11y-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.a11y-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.a11y-chip:hover { border-color: var(--accent); background: rgba(255, 238, 245, 0.92); color: var(--deep); }
+.a11y-chip b { color: var(--deep); font-weight: 700; margin-left: 2px; }
+.a11y-chip-word { background: rgba(255, 247, 250, 0.92); font-weight: 600; color: var(--text); }
+.a11y-builtin-words { margin-top: 7px; }
+.a11y-builtin-words > b { display: block; margin-bottom: 4px; font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.a11y-builtin .a11y-note { margin: 7px 0 0; font-size: 11px; line-height: 1.7; }
 .a11y-empty {
   grid-column: 1 / -1;
   padding: 10px 8px;

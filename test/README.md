@@ -48,11 +48,13 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
 - 手机无线摄像头：`remote-camera.mjs`（服务 / HTTPS / 二维码 / 信令 / WebRTC / 前后摄 / 断线 /
   超时 / 降级，需 4173 + 4174 服务与假摄像头 `hand2.y4m`）、`remote-ui.mjs`（真实 UI 流程：
   选择 → 配对弹窗 → 手机页 → 开始捕捉 → 手机断开 → 取消）
-- 无障碍沟通：`accessibility.mjs`（命令解析 / 离线翻译 / 手部与口型特征 kNN 单测；浏览器端
-  合成手 / 脸录入词库、识别、离线互译、语音命令经桥 dry-run、真实假摄像头开启 / 关闭与预设恢复；
-  需要 `test/assets/fusion.y4m` 与 4173 + 8765 服务）、`voice-sidecar.mjs`（SAPI 离线语音：
+- 无障碍沟通：`accessibility.mjs`（命令解析 / 离线翻译 / 手部与口型特征 kNN / 内置手势与口型音节单测；浏览器端
+  内置词卡与基础手势 / 口型音节识别、自定义词优先、合成手 / 脸录入词库、离线互译、语音命令经桥 dry-run、
+  真实假摄像头开启 / 关闭与预设恢复；需要 `test/assets/fusion.y4m` 与 4173 + 8765 服务）、`voice-sidecar.mjs`（SAPI 离线语音：
   用 TTS 生成临时 WAV 测试 `voice_listen.ps1`，不需要麦克风）、`voice-actions.mjs`（桥的
   `voice` / `system` 协议 dry-run：不真的打开应用 / 锁屏 / 输入）
+- 响应 / 内存：`latency.mjs`（融合模式面部每 2 帧抽样、空气鼠标一步跟随残差、2× DPI 下叠加层
+  DPR 1.5、窗口隐藏释放画布、Worker 两轮加载 / 停止后的堆增长；需要 `test/assets/fusion.y4m` 与 4173 服务）
 - 粒子库：`particles.mjs`（懒加载、6 种效果、密度 / 暂停、离开销毁、再次进入）、
   `particles-capture.mjs`（手 / 脸互动：合成输入驱动 6 种效果爆发、最多两只手、面部光环 /
   张嘴 / 微笑；粒子页内“开启互动”按钮 → 假摄像头 fusion → 手脸计数 / 停止互动；需要
