@@ -97,7 +97,7 @@
         <span class="tip-chip">双手：各一个应用内光标，各指各的</span>
         <span class="tip-chip">指向=本应用内 · 鼠标=整台电脑（需本地桥）</span>
 <span class="tip-chip">跨程序：切“系统”/“鼠标”，或张掌 + 食指下指唤醒；任意软件悬停 1.6 秒单击</span>
-        <span class="tip-chip">Live2D：面部驱动，独立按需加载</span>
+<span class="tip-chip">Live2D：面部驱动 + 待机表演 · 点击摸头 / 长按抚摸 / 拖动模型</span>
 <span class="tip-chip">粒子库：支持手势 / 面部互动，离开即释放</span>
         <span class="tip-chip">滑动翻页：切到标准 / 左右手 / 仅翻页</span>
       </div>
@@ -124,7 +124,7 @@
       <div class="live2d-copy">
         <div class="eyebrow">LIVE2D STUDIO</div>
         <h2>让表情动起来</h2>
-        <p>选择或拖入一个 Live2D 模型文件夹（包含 .model3.json 或 .model.json）。文件只在本机浏览器读取，不会上传。进入本页会自动切到面部捕捉；ARKit 52 表情经自动映射驱动头部、视线、眨眼、眉毛、嘴型与身体摆动。没有摄像头时保持待机动作；也可以开启麦克风口型。</p>
+        <p>选择或拖入一个 Live2D 模型文件夹（.model3.json / .model.json），文件只在本机读取。进入本页自动切到面部捕捉，ARKit 52 表情驱动头部、视线、眨眼、眉毛、嘴型与身体；没有摄像头时也会自动待机：随机动作、看向鼠标 / 环视、随机表情、眨眼与呼吸。点击模型按命中区域摸头 / 戳一戳 / 捏脸，长按抚摸会害羞或开心，还能拖动模型。也可以开启麦克风口型。</p>
         <div class="live2d-actions">
           <button class="btn primary" id="live2dPick">选择模型文件夹</button>
           <button class="btn" id="live2dDemoMoc2">示例 moc2</button>
@@ -132,6 +132,12 @@
           <input type="file" id="live2dFolder" webkitdirectory multiple hidden />
         </div>
         <div class="avatar-status" id="live2dStatus">尚未加载模型</div>
+        <div class="live2d-live">
+          <label class="toggle"><input type="checkbox" id="live2dAutoToggle" checked /><i></i><span>待机表演：自动动作 / 眼神跟随 / 随机表情</span></label>
+          <button class="btn ghost small" id="live2dResetPos" type="button">复位模型</button>
+        </div>
+        <div class="live2d-quick" id="live2dQuick" role="group" aria-label="快速互动"></div>
+        <p class="live2d-hint">点击模型 / 长按抚摸 / 拖动模型 / 双击复位 · 鼠标移动会看向指针 · 动作与表情按语义自动命名</p>
         <div class="live2d-motion">
           <select id="live2dMotion" aria-label="动作组"></select>
           <button class="btn" id="live2dPlay">播放动作</button>
@@ -176,7 +182,7 @@
         <span class="hint" id="gesturePresetHint">双手指向（应用内 + 悬停单击）</span>
       </div>
       <div class="segmented eight" id="gesturePresets"></div>
-<p class="mode-tip" id="gestureLegend">默认指向：双手各一个应用内光标，圆环中心 = 食指尖，指向按钮悬停高亮，停留约 0.8 秒或捏合点击；不移动系统光标、不经过本地桥，所以更跟手。边缘扩展：中心 60% 保持 1:1，只有靠边 20% 才加速到屏幕边缘。需要跨程序 / 最小化后继续指向时，切到“系统”预设，或做“张掌 + 食指下指”唤醒手势。</p>
+<div class="mode-tip" id="gestureLegend">双手各一个应用内光标（圆环中心 = 食指尖）：指向按钮悬停 0.8 秒或捏合点击；不移动系统光标。边缘扩展默认开：中心 1:1，靠边才加速到屏幕边缘。跨程序请切“系统”预设，或做“张掌 + 食指下指”唤醒手势。</div>
       <div class="click-gesture-row">
         <span>系统鼠标左键手势</span>
         <select id="mouseClickGesture" aria-label="系统鼠标左键手势">
@@ -269,7 +275,7 @@
         <li><span>01</span>无边框桌面窗口：底部选页，右侧选摄像头、模式与预设</li>
         <li><span>02</span>手势+面部同时捕捉：指向 / 空气鼠标、Live2D 表情可同时进行</li>
         <li><span>03</span>默认双手应用内“指向 + 悬停单击”（圆环中心 = 食指尖）；跨程序切“系统”或“鼠标”，或做“张掌 + 食指下指”唤醒手势；系统级任意软件悬停 1.6 秒自动单击；影音控制用“影音”；头部默认只驱动模型</li>
-        <li><span>04</span>Live2D 与粒子库按需加载；粒子库支持手势 / 面部互动，离开页面即停止并释放资源</li>
+        <li><span>04</span>Live2D 与粒子库按需加载：Live2D 自动待机动作 / 眼神跟随 / 随机表情，支持点击摸头、长按抚摸、拖动与双击复位；粒子库支持手势 / 面部互动；离开页面即停止并释放资源</li>
         <li><span>05</span>无障碍沟通：内置手语 / 口型基础词库 + 自定义词库、语音转写与翻译、语音操控电脑（顶栏“无障碍”按钮）</li>
       </ul>
       <div class="onboard-camera">

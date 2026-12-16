@@ -470,6 +470,172 @@ export function fitRoleValue(role, raw, meta) {
 }
 
 // 克隆 478 点关键点，避免 Kalidokit 在 mediapipe 模式下把像素缩放写回共享数组
+/* ------------------------------------------------------------------ */
+/* 互动 / 待机表演：表情语义、动作友好名、点击命中 → 反应映射              */
+/* ------------------------------------------------------------------ */
+
+function expressionParamValues(json) {
+  const out = {};
+  const list = json && (json.Parameters || json.params || json.parameters);
+  if (!Array.isArray(list)) return out;
+  for (const p of list) {
+    if (!p) continue;
+    const id = normalizeParamId(p.Id || p.id || p.Name || p.name || '');
+    if (!id) continue;
+    const raw = p.Value != null ? p.Value : (p.val != null ? p.val : p.value);
+    const v = Number(raw);
+    if (!Number.isFinite(v)) continue;
+    out[id] = v;
+    // 同时去掉 Param / PARAM_ 前缀（ParamMouthOpenY → mouthopeny，PARAM_MOUTH_FORM → mouthform），
+    // 这样 moc3（ParamXxx）与 moc2（PARAM_XXX）可以用同一套语义判据。
+    const short = id.replace(/^param/, '');
+    if (short && short !== id) out[short] = v;
+  }
+  return out;
+}
+
+// 从表情参数里推断一个友好标签与情绪（不依赖固定文件名；Haru / Shizuku / 自定义模型通用）。
+// 仅用于 UI 标签与“随机表情 / 摸头害羞”等辅助行为，不参与面部映射，因此不会影响映射数值。
+export function classifyExpression(json) {
+  const p = expressionParamValues(json);
+  const get = (...keys) => {
+    for (const k of keys) if (isNum(p[k])) return p[k];
+    return 0;
+  };
+  const hasEyeOpen = isNum(p.eyelopen) || isNum(p.eyeropen);
+  const eyeL = get('eyelopen');
+  const eyeR = get('eyeropen');
+  const eyeOpen = hasEyeOpen ? (eyeL + eyeR) / 2 : 1;
+  const eyeSmile = Math.max(get('eyelsmile'), get('eyersmile'));
+  const browY = Math.max(get('browly'), get('browry'));
+  const browForm = Math.min(get('browlform'), get('browrform'));
+  const mouthForm = get('mouthform');
+  const mouthOpen = Math.max(get('mouthopeny'), get('mouthopen'), get('mouthsize'));
+  const eyeForm = get('eyeform');
+  const tere = Math.max(get('tere'), get('paramtere'), get('cheek'));
+  const kira = get('eyeballkirakira');
+  const tags = [];
+  let emotion = 'neutral';
+  let label = '平静';
+  if (tere > 0.4) {
+    emotion = 'shy';
+    label = kira > 0.5 ? '闪亮' : '害羞';
+    tags.push('shy', 'blush');
+  } else if (eyeSmile > 0.45 || (mouthForm > 0.55 && eyeOpen >= 0.25 && eyeOpen <= 1.25 && browY >= -0.15)) {
+    emotion = 'happy';
+    label = '开心';
+    tags.push('happy', 'smile');
+  } else if (eyeOpen >= 1.5 || (browY > 0.55 && mouthOpen > 0.45) || (browY > 0.8 && eyeOpen >= 1.2)) {
+    emotion = 'surprised';
+    label = '惊讶';
+    tags.push('surprised');
+  } else if (mouthForm <= -1.1 && (eyeForm < -0.25 || (browForm <= -0.85 && browY <= -0.75 && mouthOpen >= 0.7))) {
+    emotion = 'angry';
+    label = '生气';
+    tags.push('angry');
+  } else if (mouthForm <= -0.8) {
+    emotion = 'sad';
+    label = '难过';
+    tags.push('sad');
+  } else if (mouthOpen > 0.45 && Math.abs(mouthForm) <= 0.8) {
+    emotion = 'talk';
+    label = '说话';
+    tags.push('talk');
+  } else if (browForm <= -0.85 && mouthForm <= 0 && mouthForm > -0.8) {
+    emotion = 'serious';
+    label = '认真';
+    tags.push('serious', 'neutral');
+  } else if (mouthOpen > 0.2 && Math.abs(mouthForm) < 0.55) {
+    emotion = 'talk';
+    label = '微张嘴';
+    tags.push('talk', 'neutral');
+  }
+  if (hasEyeOpen && eyeL <= 0.05 && eyeR <= 0.05 && eyeSmile < 0.45) {
+    emotion = 'blink';
+    label = '闭眼';
+    tags.push('blink');
+  }
+  return { emotion, label, tags };
+}
+
+export function buildExpressionHints(expressionHints, expressions) {
+  const names = (expressions || []).map(String);
+  const byName = new Map();
+  for (const h of expressionHints || []) {
+    if (h && h.name) byName.set(String(h.name), h);
+  }
+  return names.map((name, i) => {
+    const hit = byName.get(name);
+    if (hit) return { name, original: name, label: hit.label || '表情 ' + (i + 1), emotion: hit.emotion || 'neutral', tags: hit.tags || [] };
+    return { name, original: name, label: '表情 ' + (i + 1), emotion: 'neutral', tags: [] };
+  });
+}
+
+export function friendlyMotionLabel(group) {
+  const g = String(group || '').toLowerCase();
+  if (/idle|待机|stand/.test(g)) return '待机';
+  if (/flick.*head|head.*flick|pat/.test(g)) return '摸头';
+  if (/shake/.test(g)) return '摇头';
+  if (/pinch.*in/.test(g)) return '捏脸';
+  if (/pinch.*out/.test(g)) return '捏脸';
+  if (/tap.*body|tapbody|body.*tap/.test(g)) return '戳一戳';
+  if (/tap|touch|poke/.test(g)) return '互动';
+  if (/happy|joy|smile/.test(g)) return '开心';
+  if (/angry/.test(g)) return '生气';
+  if (/sad|cry/.test(g)) return '难过';
+  if (/surprise/.test(g)) return '惊讶';
+  return String(group || '动作');
+}
+
+// 快速互动按钮：每个非待机动作组给一个友好标签；有待机组则补“待机”。
+export function buildQuickReactions(motionGroups) {
+  const groups = (motionGroups || []).filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  for (const group of groups) {
+    if (/idle/i.test(group)) continue;
+    const label = friendlyMotionLabel(group);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    out.push({ group, label });
+    if (out.length >= 5) break;
+  }
+  const idle = groups.find((g) => /idle/i.test(g));
+  if (idle) out.push({ group: idle, label: '待机' });
+  return out;
+}
+
+// 点击命中区域 → 反应动作组。兼容 moc3（Head / Body / ...）与 moc2（head / mouth / body / ...）。
+export function pickReaction(hitAreas, motionGroups) {
+  const groups = (motionGroups || []).filter(Boolean);
+  const reactions = groups.filter((g) => !/idle|待机/i.test(g));
+  const pool = reactions.length ? reactions : groups;
+  const lower = (hitAreas || []).map((a) => String(a).toLowerCase());
+  const find = (regexes) => {
+    for (const re of regexes) {
+      const g = pool.find((name) => re.test(String(name)));
+      if (g) return g;
+    }
+    return '';
+  };
+  const anyHit = (patterns) => lower.some((a) => patterns.some((re) => re.test(a)));
+  if (anyHit([/mouth/, /口/, /嘴/, /kiss/])) {
+    const group = find([/pinch/i, /tap/i, /shake/i, /flick/i]);
+    if (group) return { group, label: '戳了戳脸', area: 'mouth', hitAreas: lower };
+  }
+  if (anyHit([/head/, /头/, /顔/, /face/])) {
+    const group = find([/flick.*head|head.*flick|pat/i, /tap/i, /shake/i, /pinch/i]);
+    if (group) return { group, label: '摸了摸头', area: 'head', hitAreas: lower };
+  }
+  if (anyHit([/body/, /身体/, /体/, /chest/, /bust/])) {
+    const group = find([/tap.*body|tapbody|body.*tap/i, /tap/i, /shake/i, /pinch/i, /flick/i]);
+    if (group) return { group, label: '戳了戳', area: 'body', hitAreas: lower };
+  }
+  const fallback = find([/tap/i, /flick/i, /poke/i, /touch/i, /shake/i, /pinch/i]);
+  if (fallback) return { group: fallback, label: '互动了一下', area: 'model', hitAreas: lower };
+  return { group: '', label: '点了点模型', area: 'none', hitAreas: lower };
+}
+
 function cloneLandmarks(lm) {
   if (!lm || !lm.length) return null;
   const out = new Array(lm.length);
@@ -620,6 +786,27 @@ export class Live2DView {
     this._pendingTargets = null;
     this._hookedModel = null;
     this._hook = null;
+    // 互动 / 待机表演（借鉴 VTube Studio / live2d-widget 的待机动作、随机表情、看向指针、点击命中反馈）
+    this.auto = {
+      enabled: true,
+      idleCount: 0, exprCount: 0, reactionCount: 0, patCount: 0,
+      lastIdleAt: 0, lastExprAt: 0, lastReactionAt: 0,
+      lastReaction: null, lastAutoExpr: '', currentAutoExpr: '', exprRevertAt: 0,
+      manualExprAt: 0, manualMotionAt: 0,
+    };
+    this.idleTimer = 0;
+    this.exprHints = [];
+    this.currentExpr = '';
+    this.hitAreas = [];
+    this.quickReactions = [];
+    this.look = { tx: 0, ty: 0, hasPointer: false, lastPointerAt: 0, nextWanderAt: 0 };
+    this._stageHandlers = null;
+    this._drag = null;
+    this._lastTap = null;
+    this.stageSize = { w: 0, h: 0 };
+    this.onReaction = null;
+    this.onExpression = null;
+    this.onReset = null;
   }
 
   // 释放当前模型占用的 Blob URL（文件夹加载的模型会为每个资源建一个 URL）
@@ -639,14 +826,20 @@ export class Live2DView {
       if (this.model) this._startIdle();
     } else {
       try { this.app.ticker.stop(); } catch {}
-      clearInterval(this.idleTimer);
+      clearTimeout(this.idleTimer);
       this.idleTimer = 0;
     }
   }
 
   _disposeApp() {
-    clearInterval(this.idleTimer);
+    clearTimeout(this.idleTimer);
     this.idleTimer = 0;
+    this._unbindStage();
+    this._clearFx();
+    this._drag = null;
+    this._lastTap = null;
+    this.auto.currentAutoExpr = '';
+    this.auto.exprRevertAt = 0;
     this._setFaceHold(false);
     this._detachHook();
     if (this.model) {
@@ -731,7 +924,7 @@ export class Live2DView {
     this.fit();
   }
 
-  async loadModel({ url, files, kind, name, expressions, motions, revoke, displayInfoUrl, groups, availableParams, cdi3 }) {
+  async loadModel({ url, files, kind, name, expressions, motions, expressionHints, revoke, displayInfoUrl, groups, availableParams, cdi3 }) {
     this.onStatus(kind === 4 ? '正在加载 Cubism 3/4 运行时…' : '正在加载 Cubism 2 运行时…');
     const mod = await this._ensureRuntime(kind);
     this.onStatus('正在解析模型…');
@@ -751,6 +944,8 @@ export class Live2DView {
     const catalog = readParamCatalog(kind, model.internalModel && model.internalModel.coreModel);
     this._setFaceHold(false);
     this._detachHook();
+    this._unbindStage();
+    this._clearFx();
     if (this.model) {
       try { this.app.stage.removeChild(this.model); } catch {}
       try { this.model.destroy({ texture: true, baseTexture: true }); } catch { try { this.model.destroy(); } catch {} }
@@ -760,6 +955,26 @@ export class Live2DView {
     this.modelName = name || 'Live2D';
     this.exprNames = expressions || [];
     this.motionGroups = motions || [];
+    this.exprHints = buildExpressionHints(expressionHints, this.exprNames);
+    this.quickReactions = buildQuickReactions(this.motionGroups);
+    this.hitAreas = Object.keys((model.internalModel && model.internalModel.hitAreas) || {});
+    this.auto.idleCount = 0;
+    this.auto.exprCount = 0;
+    this.auto.reactionCount = 0;
+    this.auto.patCount = 0;
+    this.auto.lastIdleAt = 0;
+    this.auto.lastExprAt = 0;
+    this.auto.lastReactionAt = 0;
+    this.auto.lastReaction = null;
+    this.auto.lastAutoExpr = '';
+    this.auto.currentAutoExpr = '';
+    this.auto.exprRevertAt = 0;
+    this.auto.manualExprAt = 0;
+    this.auto.manualMotionAt = 0;
+    this.currentExpr = '';
+    this.look = { tx: this.stageSize?.w ? this.stageSize.w / 2 : 0, ty: this.stageSize?.h ? this.stageSize.h / 2 : 0, hasPointer: false, lastPointerAt: 0, nextWanderAt: 0 };
+    this._drag = null;
+    this._lastTap = null;
     model.anchor.set(0.5, 0.5);
     model.x = 0;
     model.y = 0;
@@ -815,38 +1030,423 @@ export class Live2DView {
       holding: false,
     };
     this._attachHook(model);
+    this._bindStage();
     this.setActive(!!this.active);
-    return { expressions: this.exprNames, motions: this.motionGroups, mapping: this.mappingDebug };
+    return {
+      expressions: this.exprNames,
+      motions: this.motionGroups,
+      expressionHints: this.exprHints,
+      motionHints: this.motionGroups.map((group) => ({ group, label: friendlyMotionLabel(group) })),
+      quickReactions: this.quickReactions,
+      hitAreas: this.hitAreas,
+      mapping: this.mappingDebug,
+    };
   }
 
   _startIdle() {
-    clearInterval(this.idleTimer);
-    const play = () => {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = 0;
+    if (!this.model || !this.active) return;
+    const tick = () => {
+      this.idleTimer = 0;
       if (!this.model || !this.active) return;
-      // 面部追踪期间不额外触发待机动作（动作曲线即使仍在播，也会被 afterMotionUpdate 里的映射值覆盖）
-      if (performance.now() - this._lastFaceAt < 1200) return;
-      const group = this.motionGroups.find((g) => /idle/i.test(g)) || this.motionGroups[0];
-      if (!group) return;
-      try { this.model.motion(group); } catch {}
+      try { this._idleTick(performance.now()); } catch {}
+      const delay = 3600 + Math.random() * 2600;
+      this.idleTimer = setTimeout(tick, delay);
     };
-    setTimeout(play, 250);
-    this.idleTimer = setInterval(play, 7000);
+    this.idleTimer = setTimeout(tick, 1000 + Math.random() * 900);
+  }
+
+  // 待机表演：自动待机动作（即使面部追踪中也播放，映射值仍覆盖头 / 脸 / 身体角度，手臂等非映射参数会动）
+  // + 无人脸时的随机表情与回正。手动点动作 / 表情后短暂让位，避免抢用户操作。
+  _idleTick(now) {
+    if (!this.model || !this.active || !this.auto.enabled) return;
+    this._autoExpressionTick(now);
+    if (now - (this.auto.manualMotionAt || 0) > 2600) {
+      const group = this.motionGroups.find((g) => /idle/i.test(g)) || this.motionGroups[0];
+      if (group) {
+        try {
+          const p = this.model.motion(group);
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+          this.auto.idleCount += 1;
+          this.auto.lastIdleAt = now;
+        } catch {}
+      }
+    }
+  }
+
+  _autoExpressionTick(now) {
+    if (!this.model || !this.exprHints.length) return;
+    const faceActive = this._faceHoldActive || now - (this._lastFaceAt || 0) < 1500;
+    if (faceActive) {
+      if (this.auto.currentAutoExpr) this._resetExpressionInternal();
+      return;
+    }
+    if (this.auto.currentAutoExpr) {
+      if (now < this.auto.exprRevertAt) return;
+      this._resetExpressionInternal();
+      // 回正后同一 tick 可继续挑选下一个随机表情（仍受下面最小间隔约束）
+    }
+    // 手动选中的表情会一直保持（再点一次同一表情可取消），不被自动随机表情覆盖
+    if (this.currentExpr) return;
+    if (now - (this.auto.manualExprAt || 0) < 6500) return;
+    if (now - (this.auto.lastExprAt || 0) < 4500) return;
+    const pool = this.exprHints.filter((h) => ['happy', 'shy', 'surprised', 'angry', 'sad'].includes(h.emotion));
+    if (!pool.length) return;
+    let others = pool.filter((h) => h.name !== this.auto.lastAutoExpr);
+    if (!others.length) others = pool;
+    const pick = others[Math.floor(Math.random() * others.length)];
+    try {
+      const p = this.model.expression(pick.name);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {}
+    this.auto.currentAutoExpr = pick.name;
+    this.currentExpr = pick.name;
+    this.auto.lastAutoExpr = pick.name;
+    this.auto.lastExprAt = now;
+    this.auto.exprRevertAt = now + 2800 + Math.random() * 1800;
+    this.auto.exprCount += 1;
+  }
+
+  _resetExpressionInternal() {
+    const im = this.model && this.model.internalModel;
+    const em = im && im.motionManager && im.motionManager.expressionManager;
+    try { if (em && typeof em.resetExpression === 'function') em.resetExpression(); } catch {}
+    this.auto.currentAutoExpr = '';
+    this.auto.exprRevertAt = 0;
+    this.currentExpr = '';
+  }
+
+  setAuto(on) {
+    this.auto.enabled = !!on;
+    if (this.auto.enabled) {
+      this._startIdle();
+    } else {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = 0;
+      this._resetExpressionInternal();
+      this._lookCenter();
+    }
+    return this.auto.enabled;
+  }
+
+  _lookCenter() {
+    const w = (this.stageSize && this.stageSize.w) || this.canvas?.clientWidth || 600;
+    const h = (this.stageSize && this.stageSize.h) || this.canvas?.clientHeight || 600;
+    this.look.tx = w / 2;
+    this.look.ty = h / 2;
+    this.look.hasPointer = false;
+    this.look.lastPointerAt = 0;
+    this.look.nextWanderAt = 0;
+    if (this.model) { try { this.model.focus(w / 2, h / 2); } catch {} }
+  }
+
+  _updateLookTarget(now) {
+    const w = (this.stageSize && this.stageSize.w) || this.canvas?.clientWidth || 600;
+    const h = (this.stageSize && this.stageSize.h) || this.canvas?.clientHeight || 600;
+    const pointerFresh = this.look.hasPointer && now - (this.look.lastPointerAt || 0) < 2600;
+    if (pointerFresh) return;
+    if (!this.look.nextWanderAt) this.look.nextWanderAt = now + 700;
+    if (now >= this.look.nextWanderAt) {
+      const nx = 0.5 + (Math.random() - 0.5) * 0.52;
+      const ny = 0.5 + (Math.random() - 0.5) * 0.36;
+      this.look.tx = clamp(nx * w, w * 0.22, w * 0.78);
+      this.look.ty = clamp(ny * h, h * 0.22, h * 0.62);
+      this.look.nextWanderAt = now + 2200 + Math.random() * 2400;
+    }
   }
 
   async playMotion(group) {
-    if (!this.model || !group) return;
-    try { await this.model.motion(group); } catch {}
+    if (!this.model || !group) return false;
+    this.auto.manualMotionAt = performance.now();
+    try {
+      const p = this.model.motion(group);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
   }
 
-  async setExpression(name, index) {
-    if (!this.model) return;
+  async setExpression(name, index, opts = {}) {
+    if (!this.model) return false;
+    if (opts.auto !== true) {
+      if (this.auto.currentAutoExpr) this._resetExpressionInternal();
+      this.auto.manualExprAt = performance.now();
+      this.auto.currentAutoExpr = '';
+      this.auto.exprRevertAt = 0;
+    }
     try {
       let ok = await this.model.expression(name);
       if (!ok && typeof index === 'number') ok = await this.model.expression(index);
       if (!ok) this.onStatus(`模型没有名为 ${name} 的表情`);
+      if (ok) this.currentExpr = name;
+      return !!ok;
     } catch (err) {
       this.onStatus(`表情切换失败：${(err && err.message) || err}`);
+      return false;
     }
+  }
+
+  async resetExpression() {
+    if (!this.model) return;
+    this._resetExpressionInternal();
+    this.auto.manualExprAt = 0;
+    this.onExpression?.(null, true);
+  }
+
+  // 按情绪选表情：优先 emotion 标签，其次按名字兜底；用于“表情 chips / 摸头害羞 / 快捷按钮”
+  async setEmotion(emotion) {
+    if (!this.model) return null;
+    let hint = this.exprHints.find((h) => h.emotion === emotion);
+    if (!hint) {
+      const alias = { happy: /smile|joy|happy|fun/i, shy: /tere|blush|shy|kira/i, surprised: /surprise|wow/i, angry: /angry|anger/i, sad: /sad|cry/i }[emotion];
+      if (alias) hint = this.exprHints.find((h) => alias.test(h.name) || (h.tags || []).some((t) => alias.test(t)));
+    }
+    if (!hint) {
+      if (emotion === 'neutral' || emotion === 'reset') { await this.resetExpression(); return null; }
+      hint = this.exprHints[0] || null;
+    }
+    if (!hint) { await this.resetExpression(); return null; }
+    await this.setExpression(hint.name, this.exprNames.indexOf(hint.name));
+    this.onExpression?.(hint, true);
+    return hint;
+  }
+
+  /* ---------------------------- 舞台指针 / 点击 / 拖拽 ---------------------------- */
+
+  _bindStage() {
+    if (!this.container || this._stageHandlers) return;
+    const onPointerMove = (e) => {
+      if (!this.active || !this.model) return;
+      const rect = this.canvas.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) return;
+      this.look.tx = clamp(e.clientX - rect.left, -rect.width * 0.25, rect.width * 1.25);
+      this.look.ty = clamp(e.clientY - rect.top, -rect.height * 0.25, rect.height * 1.25);
+      this.look.hasPointer = true;
+      this.look.lastPointerAt = performance.now();
+      this.look.nextWanderAt = 0;
+    };
+    const onLeave = () => {
+      this.look.hasPointer = false;
+      this.look.lastPointerAt = 0;
+    };
+    const onDown = (e) => {
+      if (!this.active || !this.model) return;
+      if (e.button != null && e.button !== 0) return;
+      const rect = this.canvas.getBoundingClientRect();
+      this._drag = {
+        id: e.pointerId, sx: e.clientX, sy: e.clientY,
+        baseX: this.model.x, baseY: this.model.y,
+        at: performance.now(), moved: 0,
+        x: clamp(e.clientX - rect.left, 0, rect.width),
+        y: clamp(e.clientY - rect.top, 0, rect.height),
+      };
+      this.container.classList.add('pressing');
+      try { if (this.container.setPointerCapture && e.pointerId != null) this.container.setPointerCapture(e.pointerId); } catch {}
+    };
+    const onMove = (e) => {
+      const d = this._drag;
+      if (!d || (d.id != null && e.pointerId != null && d.id !== e.pointerId)) return;
+      const dx = e.clientX - d.sx;
+      const dy = e.clientY - d.sy;
+      d.moved = Math.max(d.moved, Math.hypot(dx, dy));
+      if (d.moved > 5 && this.model) {
+        this._lastTap = null;
+        const maxX = ((this.stageSize && this.stageSize.w) || 600) * 0.28;
+        const maxY = ((this.stageSize && this.stageSize.h) || 600) * 0.18;
+        this.model.x = d.baseX + clamp(dx, -maxX, maxX);
+        this.model.y = d.baseY + clamp(dy, -maxY, maxY);
+        this.container.classList.add('dragging');
+      }
+    };
+    const onUp = (e) => {
+      const d = this._drag;
+      if (!d || (d.id != null && e.pointerId != null && d.id !== e.pointerId)) return;
+      this._drag = null;
+      this.container.classList.remove('pressing', 'dragging');
+      try {
+        if (this.container.hasPointerCapture && e.pointerId != null && this.container.hasPointerCapture(e.pointerId)) {
+          this.container.releasePointerCapture(e.pointerId);
+        }
+      } catch {}
+      if (!this.active || !this.model) return;
+      const now = performance.now();
+      const duration = now - d.at;
+      if (d.moved > 7) {
+        this.onReset?.('dragged');
+        return;
+      }
+      const last = this._lastTap;
+      if (last && now - last.at < 320 && Math.hypot(d.x - last.x, d.y - last.y) < 24) {
+        this._lastTap = null;
+        this.resetStage();
+        return;
+      }
+      this._lastTap = { at: now, x: d.x, y: d.y };
+      if (duration >= 360) this.patAt(d.x, d.y, duration);
+      else this.tapAt(d.x, d.y);
+    };
+    const onCancel = () => {
+      this._drag = null;
+      this.container.classList.remove('pressing', 'dragging');
+    };
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    this.container.addEventListener('pointerleave', onLeave);
+    this.container.addEventListener('pointerdown', onDown);
+    this.container.addEventListener('pointermove', onMove);
+    this._stageHandlers = { onPointerMove, onLeave, onDown, onMove, onUp, onCancel };
+  }
+
+  _unbindStage() {
+    const h = this._stageHandlers;
+    if (!h) return;
+    window.removeEventListener('pointermove', h.onPointerMove);
+    window.removeEventListener('pointerup', h.onUp);
+    window.removeEventListener('pointercancel', h.onCancel);
+    if (this.container) {
+      this.container.removeEventListener('pointerleave', h.onLeave);
+      this.container.removeEventListener('pointerdown', h.onDown);
+      this.container.removeEventListener('pointermove', h.onMove);
+      this.container.classList.remove('pressing', 'dragging');
+    }
+    this._stageHandlers = null;
+  }
+
+  resetStage() {
+    if (!this.model) return false;
+    this.fit();
+    this._lastTap = null;
+    this._drag = null;
+    if (this.container) this.container.classList.remove('pressing', 'dragging');
+    this.onReset?.('reset');
+    return true;
+  }
+
+  _fx(x, y, text, big) {
+    if (!this.container || !this.canvas) return;
+    try {
+      const crect = this.container.getBoundingClientRect();
+      const rect = this.canvas.getBoundingClientRect();
+      const el = document.createElement('span');
+      el.className = 'live2d-fx' + (big ? ' is-pat' : '');
+      el.style.left = (x + rect.left - crect.left) + 'px';
+      el.style.top = (y + rect.top - crect.top) + 'px';
+      el.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 21s-7.2-4.35-9.4-8.6C.8 8.8 2.9 4.7 6.7 4.7c2 0 3.7 1.1 5.3 3.1 1.6-2 3.3-3.1 5.3-3.1 3.8 0 5.9 4.1 4.1 7.7C19.2 16.65 12 21 12 21Z"/></svg>';
+      const b = document.createElement('b');
+      b.textContent = text || '';
+      el.appendChild(b);
+      this.container.appendChild(el);
+      setTimeout(() => { try { el.remove(); } catch {} }, 950);
+    } catch {}
+  }
+
+  _clearFx() {
+    if (!this.container) return;
+    try { this.container.querySelectorAll('.live2d-fx').forEach((el) => el.remove()); } catch {}
+  }
+
+  // 命中测试 + 上半身区域兜底：有些模型（如 Haru）的 Head 命中网格只覆盖头顶一小块，
+  // 点到脸 / 上半身时只返回 Body；这里把模型上 34% 的点击也视作摸头，符合直觉。
+  _hitAt(x, y) {
+    let hit = [];
+    try { hit = (this.model && typeof this.model.hitTest === 'function' ? this.model.hitTest(x, y) : []) || []; } catch { hit = []; }
+    try {
+      const bd = this.model.getBounds();
+      const ry = bd.height > 0 ? (y - bd.y) / bd.height : 0.5;
+      if (!hit.some((h) => /head|mouth/i.test(String(h))) && ry < 0.34) hit = ['Head', ...hit];
+    } catch {}
+    return hit;
+  }
+
+  // 点击模型：命中区域（Head / Body / Mouth）→ 对应互动动作组；命中失败时退化为通用互动动作。
+  tapAt(x, y) {
+    if (!this.model || !this.active) return null;
+    const hit = this._hitAt(x, y);
+    const plan = pickReaction(hit, this.motionGroups);
+    const now = performance.now();
+    this.auto.manualMotionAt = now;
+    if (plan.group) {
+      try {
+        const p = this.model.motion(plan.group);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {}
+    }
+    const info = { ...plan, kind: 'tap', at: now, x: Math.round(x), y: Math.round(y), duration: 0 };
+    this.auto.reactionCount += 1;
+    this.auto.lastReactionAt = now;
+    this.auto.lastReaction = info;
+    this._fx(x, y, plan.label, false);
+    try { this.onReaction?.(info); } catch {}
+    return info;
+  }
+
+  // 长按（≥ 0.36 秒）抚摸：头部反应 + 开心 / 害羞表情（仅无脸时，避免覆盖面部追踪）。
+  patAt(x, y, duration = 400) {
+    if (!this.model || !this.active) return null;
+    const hit = this._hitAt(x, y);
+    const base = pickReaction(hit, this.motionGroups);
+    const now = performance.now();
+    this.auto.manualMotionAt = now;
+    if (base.group) {
+      try {
+        const p = this.model.motion(base.group);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {}
+    }
+    let expr = null;
+    const faceBusy = this._faceHoldActive || now - (this._lastFaceAt || 0) < 1500;
+    if (!faceBusy) {
+      const pool = this.exprHints.filter((h) => h.emotion === 'shy' || h.emotion === 'happy');
+      if (pool.length) {
+        expr = pool[Math.floor(Math.random() * pool.length)];
+        this._resetExpressionInternal();
+        try {
+          const p = this.model.expression(expr.name);
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch {}
+        this.auto.currentAutoExpr = expr.name;
+        this.currentExpr = expr.name;
+        this.auto.lastAutoExpr = expr.name;
+        this.auto.manualExprAt = now;
+        this.auto.exprRevertAt = now + 2500 + Math.random() * 900;
+      }
+    }
+    const info = {
+      ...base, kind: 'pat', label: '抚摸 · ' + base.label, at: now,
+      x: Math.round(x), y: Math.round(y), duration: Math.round(duration),
+      expr: expr ? expr.name : '',
+    };
+    this.auto.patCount += 1;
+    this.auto.reactionCount += 1;
+    this.auto.lastReactionAt = now;
+    this.auto.lastReaction = info;
+    this._fx(x, y, base.label, true);
+    try { this.onReaction?.(info); } catch {}
+    return info;
+  }
+
+  // 快捷互动按钮：直接播指定动作组（不依赖命中区域）
+  reactGroup(group) {
+    if (!this.model || !this.active || !group) return null;
+    const now = performance.now();
+    this.auto.manualMotionAt = now;
+    const label = friendlyMotionLabel(group);
+    try {
+      const p = this.model.motion(group);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {}
+    const w = (this.stageSize && this.stageSize.w) || this.canvas?.clientWidth || 600;
+    const h = (this.stageSize && this.stageSize.h) || this.canvas?.clientHeight || 600;
+    if (!/idle/i.test(group)) this._fx(w * 0.5, h * 0.4, label, false);
+    const info = { group, label, area: 'quick', kind: 'quick', hitAreas: [], at: now };
+    this.auto.reactionCount += 1;
+    this.auto.lastReactionAt = now;
+    this.auto.lastReaction = info;
+    try { this.onReaction?.(info); } catch {}
+    return info;
   }
 
   _detachHook() {
@@ -1079,6 +1679,8 @@ export class Live2DView {
     this._lastModelT = nowMs;
     const hasFace = !!(face && face.landmarks && face.landmarks.length);
     if (hasFace) {
+      // 人脸接管时立刻退出自动表情，避免表情参数盖过面部映射（也保证跟随测试读回一致）
+      if (this.auto.currentAutoExpr) this._resetExpressionInternal();
       this._lastFaceAt = nowMs;
       // 只在检测结果更新时重算 Kalidokit，渲染帧率高于检测帧率时复用
       if (face !== this._lastFace) {
@@ -1132,14 +1734,21 @@ export class Live2DView {
     }
     this.mappingDebug.applying = this._applyMode;
     this.mappingDebug.holding = faceHold;
+    // 无脸时：鼠标看向指针 + 空闲自动环视（面部追踪期间由映射接管头部 / 视线，不叠加）
+    if (!hasFace && this.auto.enabled) {
+      this._updateLookTarget(nowMs);
+      try { this.model.focus(this.look.tx, this.look.ty); } catch {}
+    }
     // 手动推进模型（物理 / 动作 / 呼吸），PIXI Ticker 只负责渲染；
     // 映射值在内部模型的 afterMotionUpdate 钩子里写入，保证覆盖本帧动作曲线。
     try { this.model.update(dtSec * 1000); } catch {}
   }
 
   async destroy() {
-    clearInterval(this.idleTimer);
+    clearTimeout(this.idleTimer);
     this.idleTimer = 0;
+    this._unbindStage();
+    this._clearFx();
     this._disposeApp();
   }
 }
@@ -1175,6 +1784,25 @@ export async function buildModelFromFiles(files) {
   const expressions = (refs.Expressions || refs.expressions || []).map((e) => e.Name || e.name).filter(Boolean);
   const motions = Object.keys(refs.Motions || refs.motions || {});
   const groups = Array.isArray(parsed.Groups) ? parsed.Groups : null;
+  // 读取表情文件里的参数，推断友好标签 / 情绪（点击表情按钮、自动随机表情、摸头害羞都用它）
+  const expressionHints = [];
+  const exprRefsRaw = refs.Expressions || refs.expressions || [];
+  if (Array.isArray(exprRefsRaw)) {
+    for (let i = 0; i < exprRefsRaw.length; i++) {
+      const e = exprRefsRaw[i] || {};
+      const name = e.Name || e.name || ('expr' + i);
+      const fileRel = e.File || e.file;
+      let cls = { emotion: 'neutral', label: '表情 ' + (i + 1), tags: [] };
+      if (typeof fileRel === 'string') {
+        const rel = normalizePath(baseDir ? `${baseDir}/${fileRel}` : fileRel);
+        const file = map.get(rel);
+        if (file) {
+          try { cls = classifyExpression(JSON.parse(await file.text())); } catch {}
+        }
+      }
+      expressionHints.push({ name, label: cls.label, emotion: cls.emotion, tags: cls.tags });
+    }
+  }
 
   // 某些模型会把可选字段写成 null（例如 "Pose": null）。pixi-live2d-display 的
   // FileLoader 在文件夹模式下会校验所有 defined files，null 会被当成对象 URL 而抛错。
@@ -1254,6 +1882,7 @@ export async function buildModelFromFiles(files) {
     name: modelPath.split('/').pop().replace(/\.model3?\.json$/i, ''),
     expressions,
     motions,
+    expressionHints,
     groups,
     availableParams,
     cdi3,
@@ -1271,6 +1900,7 @@ export async function buildModelFromUrl(url) {
   let name = 'Live2D';
   let displayInfoUrl = null;
   let groups = null;
+  let expressionHints = [];
   try {
     const text = await (await fetch(url)).text();
     const parsed = JSON.parse(text);
@@ -1282,6 +1912,23 @@ export async function buildModelFromUrl(url) {
     if (refs.DisplayInfo) {
       try { displayInfoUrl = new URL(refs.DisplayInfo, absUrl).href; } catch {}
     }
+    const exprRefs = refs.Expressions || refs.expressions || [];
+    if (Array.isArray(exprRefs)) {
+      for (let i = 0; i < exprRefs.length; i++) {
+        const e = exprRefs[i] || {};
+        const name = e.Name || e.name || ('expr' + i);
+        const fileRel = e.File || e.file;
+        let cls = { emotion: 'neutral', label: '表情 ' + (i + 1), tags: [] };
+        if (typeof fileRel === 'string') {
+          try {
+            const exprUrl = new URL(fileRel, absUrl).href;
+            const exprJson = await (await fetch(exprUrl)).json();
+            cls = classifyExpression(exprJson);
+          } catch {}
+        }
+        expressionHints.push({ name, label: cls.label, emotion: cls.emotion, tags: cls.tags });
+      }
+    }
   } catch {}
-  return { url, kind, name, expressions, motions, displayInfoUrl, groups, revoke: null };
+  return { url, kind, name, expressions, motions, expressionHints, displayInfoUrl, groups, revoke: null };
 }

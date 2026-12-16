@@ -217,10 +217,43 @@ const MEDIA_GESTURE_ACTIONS = {
   Victory: { action: 'media', command: 'next', label: '下一首' },
   Pointing_Up: { action: 'media', command: 'prev', label: '上一首' },
   Open_Palm: { action: 'volume', direction: 'mute', label: '静音' },
-  Thumb_Up: { action: 'volume', direction: 'up', label: '音量增大' },
-  Thumb_Down: { action: 'volume', direction: 'down', label: '音量减小' },
-  ILoveYou: { action: 'media', command: 'stop', label: '停止播放' },
+  Thumb_Up: { action: 'volume', direction: 'up', label: '音量 +' },
+  Thumb_Down: { action: 'volume', direction: 'down', label: '音量 −' },
+  ILoveYou: { action: 'media', command: 'stop', label: '停止' },
 };
+// 影音对照的可视化文案（侧栏只显示“做什么手势 → 发生什么”，不堆技术术语）
+const MEDIA_GESTURE_UI = {
+  Closed_Fist: { hand: '握拳', icon: 'playpause' },
+  Victory: { hand: '剪刀手', icon: 'next' },
+  Pointing_Up: { hand: '食指向上', icon: 'prev' },
+  Open_Palm: { hand: '张开手掌', icon: 'mute' },
+  Thumb_Up: { hand: '竖大拇指', icon: 'volup' },
+  Thumb_Down: { hand: '倒大拇指', icon: 'voldown' },
+  ILoveYou: { hand: '我爱你手势', icon: 'stop' },
+};
+const MEDIA_ICON_SVG = {
+  playpause: '<path d="M7 5.5v13l8-6.5z" fill="currentColor" stroke="none"/><path d="M17.5 5.5v13M20.5 5.5v13"/>',
+  next: '<path d="M6 5.5v13l9-6.5z" fill="currentColor" stroke="none"/><path d="M18.5 5.5v13"/>',
+  prev: '<path d="M18 5.5v13L9 12z" fill="currentColor" stroke="none"/><path d="M5.5 5.5v13"/>',
+  mute: '<path d="M4 9.5h3.6L12 6v12l-4.4-3.5H4z" fill="currentColor" stroke="none"/><path d="M15.5 9.5l4.5 5M20 9.5l-4.5 5"/>',
+  volup: '<path d="M4 9.5h3.6L12 6v12l-4.4-3.5H4z" fill="currentColor" stroke="none"/><path d="M15.5 9h4M17.5 7v4"/>',
+  voldown: '<path d="M4 9.5h3.6L12 6v12l-4.4-3.5H4z" fill="currentColor" stroke="none"/><path d="M15.5 9h4"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none"/>',
+};
+function mediaGuideHTML() {
+  const tiles = Object.keys(MEDIA_GESTURE_ACTIONS).map((gesture) => {
+    const ui = MEDIA_GESTURE_UI[gesture] || { hand: gesture, icon: 'playpause' };
+    const map = MEDIA_GESTURE_ACTIONS[gesture];
+    return '<div class="media-tile">' +
+      '<span class="media-hand">' + ui.hand + '</span>' +
+      '<span class="media-arrow" aria-hidden="true">→</span>' +
+      '<span class="media-action"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (MEDIA_ICON_SVG[ui.icon] || '') + '</svg>' + map.label + '</span>' +
+      '</div>';
+  }).join('');
+  return '<div class="media-guide-head"><b>做什么手势 → 发生什么</b><span>停稳约 0.1 秒触发</span></div>' +
+    '<div class="media-grid" role="list">' + tiles + '</div>' +
+    '<div class="media-guide-foot">按住不连发；手移开或换手势后可再次触发 · 需要本地桥</div>';
+}
 const mediaPreset = { candidate: '', since: 0, lastGesture: '', lastAt: 0, log: [] };
 // 手机无线摄像头（局域网）：配对弹窗 + WebRTC 会话
 const remoteUI = {
@@ -241,6 +274,10 @@ let lastHtml = {};
 let live2dView = null;
 let live2dInitPromise = null;
 let live2dLoaded = false;
+// Live2D 待机表演（自动待机动作 / 眼神跟随指针 / 随机表情）；默认开启，本机记忆
+let live2dAuto = params.get('live2dAuto') === '0' ? false : (() => {
+  try { return localStorage.getItem('mocap.live2dAuto') !== '0'; } catch { return true; }
+})();
 // 粒子库：独立模块 + 独立页面，进入时才动态 import；离开页面立即 destroy 释放 WebGL/监听器
 let particleLib = null;
 let particleLoadPromise = null;
@@ -462,6 +499,13 @@ function buildUI() {
     const group = $('live2dMotion')?.value;
     if (live2dView && group) live2dView.playMotion(group);
   });
+  const l2dAuto = $('live2dAutoToggle');
+  if (l2dAuto) {
+    l2dAuto.checked = live2dAuto;
+    l2dAuto.addEventListener('change', () => setLive2DAuto(l2dAuto.checked));
+  }
+  const l2dReset = $('live2dResetPos');
+  if (l2dReset) l2dReset.addEventListener('click', () => { if (live2dView && live2dView.model) live2dView.resetStage(); });
   const l2dPage = document.querySelector('.page-live2d');
   if (l2dPage) {
     l2dPage.addEventListener('dragover', (e) => { e.preventDefault(); l2dPage.classList.add('dragging'); });
@@ -503,7 +547,7 @@ function syncGesturePresetUI() {
     btn.classList.toggle('active', btn.dataset.preset === preset.id);
   });
   setText('gesturePresetHint', preset.title);
-  setText('gestureLegend', preset.legend);
+  renderGestureLegend(preset);
   const flip = $('flipHandsToggle');
   if (flip) flip.checked = state.flipHands;
   const clickSel = $('mouseClickGesture');
@@ -514,6 +558,21 @@ function syncGesturePresetUI() {
   if (reachToggle) reachToggle.checked = !!state.pointerReach;
   const wakeToggle = $('wakeGestureToggle');
   if (wakeToggle) wakeToggle.checked = !!state.wakeGesture;
+}
+
+// 影音预设的说明改成“手势 → 动作”对照卡；其它预设仍用一句话说明。
+function renderGestureLegend(preset) {
+  const el = $('gestureLegend');
+  if (!el) return;
+  if (preset && preset.id === 'media') {
+    el.classList.add('media-guide');
+    el.innerHTML = mediaGuideHTML();
+    el.title = '经本地桥白名单发送系统媒体键；不执行脚本、不启动额外程序';
+  } else {
+    el.classList.remove('media-guide');
+    el.removeAttribute('title');
+    el.textContent = (preset && preset.legend) || '';
+  }
 }
 
 // 指针助手 / 悬浮圆环进程的按需预热与释放：
@@ -1933,6 +1992,18 @@ function ensureLive2D() {
       const mod = await import('./live2d.js');
       live2dView = new mod.Live2DView($('live2dCanvas'), $('live2dWrap'));
       live2dView.onStatus = (t) => setLive2DStatus(t);
+      live2dView.onReaction = (info) => {
+        if (!info) return;
+        const tail = info.group ? ` · ${info.group}` : '';
+        const exprTail = info.expr ? ` · 表情 ${info.expr}` : '';
+        syncLive2DExprButtons();
+        setLive2DStatus(`${info.label}${tail}${exprTail}`, 'ok');
+      };
+      live2dView.onReset = (kind) => {
+        if (kind === 'dragged') setLive2DStatus('已移动模型 · 双击或点“复位模型”还原', 'ok');
+        else setLive2DStatus('模型已复位到舞台中央', 'ok');
+      };
+      live2dView.setAuto(live2dAuto);
       live2dView.resize();
       live2dView.setActive(PAGES[state.page].id === 'live2d');
     } catch (err) {
@@ -1949,28 +2020,101 @@ function renderLive2DMotons(list) {
   const el = $('live2dMotion');
   if (!el) return;
   el.innerHTML = '';
-  (list || []).forEach((name) => {
+  const items = (list || []).map((item) => (typeof item === 'string' ? { group: item, label: item } : item));
+  items.forEach((item) => {
     const o = document.createElement('option');
-    o.value = name;
-    o.textContent = name;
+    o.value = item.group;
+    o.textContent = item.label === item.group ? item.group : `${item.label}（${item.group}）`;
+    o.title = item.group;
     el.appendChild(o);
   });
-  el.disabled = !(list && list.length);
+  el.disabled = !items.length;
 }
 
 function renderLive2DExprs(list) {
   const el = $('live2dExprs');
   if (!el) return;
   el.innerHTML = '';
-  (list || []).slice(0, 20).forEach((name, i) => {
+  const items = (list || []).map((item, i) => (typeof item === 'string'
+    ? { name: item, label: '表情 ' + (i + 1), emotion: 'neutral', original: item }
+    : item));
+  items.slice(0, 20).forEach((hint, i) => {
     const b = document.createElement('button');
     b.className = 'btn';
-    b.textContent = name;
+    b.type = 'button';
+    b.textContent = hint.label || hint.name;
+    b.title = `${hint.label || '表情'} · ${hint.original || hint.name}${hint.emotion ? ' · ' + hint.emotion : ''}`;
+    b.dataset.expr = hint.name;
+    b.dataset.emotion = hint.emotion || 'neutral';
     b.addEventListener('click', () => {
-      if (live2dView) live2dView.setExpression(name, i);
+      if (!live2dView) return;
+      const manualActive = live2dView.currentExpr === hint.name && !live2dView.auto.currentAutoExpr;
+      if (manualActive) {
+        live2dView.resetExpression().then(() => {
+          syncLive2DExprButtons();
+          setLive2DStatus('表情：自动（再点一次表情可固定，自动随机表情已恢复）', 'ok');
+        });
+        return;
+      }
+      live2dView.setExpression(hint.name, i).then((ok) => {
+        if (!ok) return;
+        syncLive2DExprButtons();
+        setLive2DStatus(`表情：${hint.label}（${hint.name}）· 保持中，再点一次取消`, 'ok');
+      });
     });
     el.appendChild(b);
   });
+  syncLive2DExprButtons();
+}
+
+function syncLive2DExprButtons() {
+  const cur = live2dView && !live2dView.auto.currentAutoExpr ? live2dView.currentExpr : '';
+  document.querySelectorAll('#live2dExprs .btn').forEach((b) => {
+    const on = !!cur && b.dataset.expr === cur;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function renderLive2DReactions(list) {
+  const el = $('live2dQuick');
+  if (!el) return;
+  el.innerHTML = '';
+  (list || []).forEach((item) => {
+    const b = document.createElement('button');
+    b.className = 'btn';
+    b.type = 'button';
+    b.textContent = item.label;
+    b.title = `播放动作：${item.group}`;
+    b.dataset.group = item.group;
+    b.addEventListener('click', () => {
+      if (live2dView) live2dView.reactGroup(item.group);
+    });
+    el.appendChild(b);
+  });
+}
+
+function renderLive2DAll(r) {
+  const hints = (r && r.expressionHints) || (r && r.expressions) || [];
+  const motions = (r && r.motionHints) || (r && r.motions) || [];
+  renderLive2DMotons(motions);
+  renderLive2DExprs(hints);
+  renderLive2DReactions((r && r.quickReactions) || []);
+}
+
+function setLive2DAuto(on) {
+  live2dAuto = !!on;
+  try { localStorage.setItem('mocap.live2dAuto', live2dAuto ? '1' : '0'); } catch {}
+  const el = $('live2dAutoToggle');
+  if (el) el.checked = live2dAuto;
+  if (live2dView) live2dView.setAuto(live2dAuto);
+  syncLive2DExprButtons();
+  if (live2dLoaded) {
+    setLive2DStatus(live2dAuto
+      ? '待机表演：开（自动待机动作 / 眼神跟随鼠标 / 随机表情）'
+      : '待机表演：关（保留眨眼 / 呼吸与面部驱动）', 'ok');
+  }
+  return live2dAuto;
 }
 
 async function loadLive2DDemo(kind) {
@@ -1986,9 +2130,9 @@ async function loadLive2DDemo(kind) {
     const r = await live2dView.loadModel(info);
     live2dLoaded = true;
     live2dView.resize();
-    renderLive2DExprs(r.expressions);
-    renderLive2DMotons(r.motions);
-    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3 / Cubism 3-4' : 'moc2 / Cubism 2'}）· 表情 ${r.expressions.length} · 动作组 ${r.motions.length}${mappingSummary(r)}`, 'ok');
+    renderLive2DAll(r);
+    live2dView.setAuto(live2dAuto);
+    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3 / Cubism 3-4' : 'moc2 / Cubism 2'}）· 表情 ${r.expressions.length} · 动作组 ${r.motions.length} · 互动 ${r.quickReactions.length}${mappingSummary(r)}`, 'ok');
   } catch (err) {
     console.error('[live2d] demo load failed', err);
     setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
@@ -2005,9 +2149,9 @@ async function loadLive2DModelUrl(url) {
     const r = await live2dView.loadModel(info);
     live2dLoaded = true;
     live2dView.resize();
-    renderLive2DExprs(r.expressions);
-    renderLive2DMotons(r.motions);
-    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3' : 'moc2'}）· 表情 ${r.expressions.length} 个 · 动作组 ${r.motions.length} 个${mappingSummary(r)}`, 'ok');
+    renderLive2DAll(r);
+    live2dView.setAuto(live2dAuto);
+    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3' : 'moc2'}）· 表情 ${r.expressions.length} 个 · 动作组 ${r.motions.length} 个 · 互动 ${r.quickReactions.length}${mappingSummary(r)}`, 'ok');
   } catch (err) {
     console.error('[live2d] url load failed', err);
     setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
@@ -2024,9 +2168,9 @@ async function loadLive2DFiles(files) {
     const r = await live2dView.loadModel(info);
     live2dLoaded = true;
     live2dView.resize();
-    renderLive2DExprs(r.expressions);
-    renderLive2DMotons(r.motions);
-    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3' : 'moc2'}）· 表情 ${r.expressions.length} 个 · 动作组 ${r.motions.length} 个${mappingSummary(r)}`, 'ok');
+    renderLive2DAll(r);
+    live2dView.setAuto(live2dAuto);
+    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3' : 'moc2'}）· 表情 ${r.expressions.length} 个 · 动作组 ${r.motions.length} 个 · 互动 ${r.quickReactions.length}${mappingSummary(r)}`, 'ok');
   } catch (err) {
     console.error('[live2d] load failed', err);
     setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
@@ -4273,7 +4417,17 @@ window.__demo = {
   },
   get media() { return { log: mediaPreset.log.map((e) => ({ ...e })), last: mediaPreset.log.length ? { ...mediaPreset.log[mediaPreset.log.length - 1] } : null }; },
   get workerTrack() { return trackPumpActive; },
-  get live2d() { return { ready: !!live2dView, loaded: live2dLoaded, instance: live2dView }; },
+  get live2d() {
+    return {
+      ready: !!live2dView,
+      loaded: live2dLoaded,
+      auto: live2dAuto,
+      instance: live2dView,
+      expressionHints: live2dView ? live2dView.exprHints.map((h) => ({ ...h })) : [],
+      quickReactions: live2dView ? live2dView.quickReactions.map((r) => ({ ...r })) : [],
+      hitAreas: live2dView ? live2dView.hitAreas.slice() : [],
+    };
+  },
   get particles() { return { loaded: !!particleLib, loading: !!particleLoadPromise, state: particleLib ? particleLib.state : null, effects: particleLib ? particleLib.effects : [] }; },
   get particleInput() {
     return {
@@ -4311,6 +4465,7 @@ window.__demo = {
   loadLive2DDemo,
   loadLive2DFiles,
   loadLive2DModelUrl,
+  setLive2DAuto,
   get mic() { return { enabled: micEnabled, level: Math.round(audioLevel * 1000) / 1000 }; },
   ensureParticles: ensureParticleLibrary,
   destroyParticles: destroyParticleLibrary,

@@ -37,14 +37,16 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   `interaction-defaults.mjs`、`click-quality.mjs`、`two-hand.mjs`、`background-mouse.mjs`、
   `pointer.mjs`、`mouse-os.mjs`、`media-preset.mjs`、`wake-gesture.mjs`
   （默认预设为双手应用内指向；`interaction-defaults` 覆盖双手双光标、悬停 / 捏合、边缘扩展、
-  “系统”/“鼠标”切换与旧预设迁移；`pointer` 覆盖右侧边缘按钮可达；`media-preset` 覆盖影音手势 → 媒体 / 音量 dry-run 与按住不连发；
+  “系统”/“鼠标”切换与旧预设迁移；`pointer` 覆盖右侧边缘按钮可达；`media-preset` 覆盖影音手势 → 媒体 / 音量 dry-run、按住不连发、侧栏 7 张“手势 → 动作”对照卡与无技术术语；
   `wake-gesture` 覆盖张掌 + 食指下指的纯函数与浏览器端切换 / 驻留 / 防重复 / 错误姿态 / 开关持久化）
 - 摄像头 / 模型：`camera-select.mjs`、`camera-pages.mjs`、`real-swipe.mjs`、`features.mjs`、
   `multiface.mjs`
-- Live2D：`live2d.mjs`、`live2d-follow.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
+- Live2D：`live2d.mjs`、`live2d-follow.mjs`、`live2d-interactions.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
   （`auto-map` 现在断言 20/20 角色映射、参数范围与读回一致；`live2d-follow` 对 Haru 与
-  Shizuku 各做 8 秒真实跟随并断言 `followed:true`；需要 `test/assets/face1.y4m` 与
-  `test/assets/live2d/{haru,shizuku}`，私有模型不在测试中引用）
+  Shizuku 各做 8 秒真实跟随并断言 `followed:true`；`live2d-interactions` 不需要摄像头 / y4m，
+  验证语义表情标签、鼠标看向、点击命中摸头 / 戳脸 / 戳身体、长按抚摸、拖动与双击复位、
+  自动待机动作 / 随机表情、待机表演开关与 moc2 + moc3 兼容；需要 `test/assets/live2d/{haru,shizuku}`，
+  私有模型不在测试中引用）
 - 输出 / 服务：`output.mjs`、`cache.mjs`、`bridge-auto.mjs`、`bridge-gestures.mjs`
 - 全局指向 / 悬浮圆环：`global-pointer.mjs`（`preset=system` + `overlay=1` + `bridgeDry=1` 驱动系统指向状态机，
   不移动真实光标、不弹悬浮窗；真实悬浮窗由 `scripts/pointer_overlay.py` 与 bridge 单独验证）、

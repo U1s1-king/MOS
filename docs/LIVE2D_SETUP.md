@@ -208,8 +208,9 @@ Live2D 条款前再分发。
 2. 进入 Live2D 页，点击“示例 moc3”。应显示模型；状态栏给出模型名、表情与动作组数量。
 3. 点击“示例 moc2”（需要 Shizuku 与 `live2d.min.js`）。应能切换并显示 moc2 模型。
 4. 选择 / 拖入自己的模型文件夹，确认表情按钮与动作组出现。
-5. 开启面部捕捉后，头部与表情应驱动模型参数；没有摄像头时模型应保持待机动作。
-6. 确认 Git 忽略生效：
+5. 开启面部捕捉后，头部与表情应驱动模型参数；没有摄像头时应进入待机表演：自动待机动作、鼠标看向、随机表情。
+6. 不加载摄像头也可以互动：点击模型头 / 脸 / 身体（按模型命中区域）应摸头 / 戳一戳 / 捏脸并出现爱心；长按约 0.4 秒抚摸应触发害羞 / 开心表情；拖动模型可移动，双击或“复位模型”回中央；快捷互动按钮可直接播动作。
+7. 确认 Git 忽略生效：
 
    ```powershell
    git status --short
@@ -238,12 +239,49 @@ Live2D 条款前再分发。
 - `test/live2d.mjs` 使用官方示例（Haru / Shizuku），需要第 4.1 节的文件与相应 Core。
 - `test/live2d-follow.mjs`、`test/auto-map.mjs`、`test/mic.mjs`、`test/perf.mjs` 使用
   Haru / Shizuku 示例模型，并且需要 `test/assets/face1.y4m` 假摄像头视频。
+- `test/live2d-interactions.mjs` 使用 Haru / Shizuku 示例模型（不需要摄像头 / y4m）：验证语义表情标签、
+  鼠标看向、命中区域摸头 / 戳一戳 / 捏脸、长按抚摸、拖动 / 双击复位、自动待机动作 / 随机表情、
+  “待机表演”开关与 moc2 / moc3 兼容。
 - 公开仓库同时不提供 `test/assets/*.y4m` 测试视频；请在本地按测试文件说明准备，或跳过依赖
   本地素材的用例。测试脚本已改用 `path.resolve('test/assets/...')` 与 `CHROME_PATH` 环境变量，
   不再硬编码本机路径；Chrome/Edge 仍需要本机安装。
 - `npm test` 默认不包含 Live2D 用例（但包含若干需要 y4m 的假摄像头用例）；`npm run test:camera`
-  包含 `test/live2d.mjs` 与 `test/live2d-follow.mjs`；`npm run test:all` 串行运行全部用例
+  包含 `test/live2d.mjs`、`test/live2d-follow.mjs` 与 `test/live2d-interactions.mjs`；`npm run test:all` 串行运行全部用例
   （含粒子库）。
+
+## 5.1 待机表演与互动设计（参考与边界）
+
+这一层的目标是让模型“自己活着”，而不是只做面部映射的镜像。交互设计参考了 VTuber / Live2D 生态里
+常见的做法，**只借鉴思路与公开接口用法，没有复制第三方代码**：
+
+- **VTube Studio**（商业软件）：待机动作、表情 / 动作快捷键、看向鼠标、触摸 / 摸头反射等交互模型；
+  本项目用同样的“待机动作 + 随机表情 + 看向指针 + 命中区域反应 + 长按抚摸”组合，但不依赖 VTS。
+- **live2d-widget**（<https://github.com/stevenjoezhang/live2d-widget>，MIT）：`Idle` 待机动作循环、
+  点击触发 `TapBody`、随机表情、指针跟随的轻量桌宠模式。
+- **pixi-live2d-display**（<https://github.com/guansss/pixi-live2d-display>，MIT；本项目已通过本地构建的
+  `vendor/live2d4.js` / `live2d2.js` 使用其模型 / 动作 / 表情 / 物理 / 焦点 / hitTest 能力）：
+  `model.tap(x, y)`、`model.focus(x, y)`、`model.expression()`、`model.motion(group)`、
+  `internalModel.hitAreas` 等接口是本实现的基础。
+- **Inochi2D**（<https://inochi2d.com/>，开源 2D 虚拟形象引擎）等项目的“待机 / 物理 / 表情层”思路：
+  本项目把自动行为做成独立“待机导演”（默认开、可关），不侵入面部映射。
+
+实现要点与边界：
+
+- **自动行为不破坏面部跟随**：面部在场时，头 / 眼 / 嘴 / 眉 / 视线 / 呼吸等映射角色继续由 `afterMotionUpdate`
+  钩子覆盖，自动只保留 `Idle` 动作（手臂等未映射参数）、并立即退出自动表情；`live2d-follow` /
+  `auto-map` 的读回断言仍成立。无脸时才有随机表情、看向鼠标与空闲环视。
+- **表情语义来自模型文件**：读取 `expressions/*.exp3.json` / `*.exp.json` 的参数值（去掉 `Param` / `PARAM_`
+  前缀），按眼笑、眉眼、嘴形、脸红 `Tere` 等启发式生成“开心 / 害羞 / 惊讶 / 生气 / 难过 / 说话 /
+  微张嘴 / 认真 / 闭眼 / 平静”标签；未知模型自动退化为“表情 N”，不影响原始表情文件。
+- **命中区域**：使用模型自带 `HitAreas` / `hit_areas`；Haru 的 Head 网格只覆盖头顶，因此把模型高度 34%
+  以上的点击也按“摸头”处理；Shizuku 的 `head+mouth` 重叠区优先“戳脸”（pinch_in）。没有命中区域的
+  模型点击会退化为通用互动动作（有 Tap / flick / shake / pinch 组时），否则只显示爱心与提示。
+- **声音**：`model.motion(group)` 若配置了 Sound，会由 pixi-live2d-display 的 SoundManager 播放；
+  无音频设备 / 自动播放被拦截时静默失败，不影响动作与页面；测试使用 `--autoplay-policy=no-user-gesture-required`。
+- **开关**：`待机表演` 默认开（`mocap.live2dAuto`）；关闭后不自动播动作 / 随机表情 / 看向，但手动按钮、
+  点击、抚摸、拖动、眨眼与呼吸保留。`?live2dAuto=0` 可临时关闭。
+- **不承诺**：不同模型的待机 / Tap 动作质量、命中区域与是否有表情差异很大；本项目提供的是通用的
+  “待机 + 互动”骨架，不会为每个模型手工调动作曲线或表情含义。
 
 ## 6. 目录与忽略关系
 

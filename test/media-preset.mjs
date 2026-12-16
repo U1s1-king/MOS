@@ -26,6 +26,12 @@ const initial = await page.evaluate(() => ({
   active: document.querySelector('#gesturePresets button.active')?.dataset.preset,
   order: Array.from(document.querySelectorAll('#gesturePresets button')).map((b) => b.dataset.preset),
   legend: document.getElementById('gestureLegend').textContent,
+  tiles: Array.from(document.querySelectorAll('#gestureLegend .media-tile')).map((t) => ({
+    hand: t.querySelector('.media-hand')?.textContent || '',
+    action: t.querySelector('.media-action')?.textContent || '',
+    icon: !!t.querySelector('.media-action svg'),
+  })),
+  legendTitle: document.getElementById('gestureLegend').getAttribute('title') || '',
   page: window.__demo.page,
   headSwipe: window.__demo.state.headSwipe,
 }));
@@ -34,7 +40,27 @@ assert.equal(initial.active, 'media');
 assert.equal(initial.order.length, 8);
 assert.match(initial.legend, /播放|暂停/);
 assert.match(initial.legend, /音量/);
+// 影音说明必须是直观的“手势 → 动作”对照卡，不把 PowerShell / 毫秒数等技术细节堆给用户
+assert.equal(initial.tiles.length, 7, '影音对照应有 7 个手势 → 动作卡片');
+assert.deepEqual(initial.tiles.map((t) => t.hand), ['握拳', '剪刀手', '食指向上', '张开手掌', '竖大拇指', '倒大拇指', '我爱你手势']);
+assert.deepEqual(initial.tiles.map((t) => t.action), ['播放 / 暂停', '下一首', '上一首', '静音', '音量 +', '音量 −', '停止']);
+assert.ok(initial.tiles.every((t) => t.icon), '每个动作应带媒体图标');
+assert.equal(/PowerShell|常驻媒体助手|0\.11 秒|不执行任意脚本/.test(initial.legend), false, '侧栏不应出现技术术语 / 毫秒数');
+assert.ok(initial.legendTitle.includes('本地桥'), '技术细节放在 title 提示里');
 assert.equal(initial.page, 0);
+
+// 切到其它预设：对照卡隐藏，恢复一句话说明；切回影音再出现
+await page.evaluate(() => window.__demo.setGesturePreset('pointer'));
+await sleep(130);
+const pointerLegend = await page.evaluate(() => ({
+  tiles: document.querySelectorAll('#gestureLegend .media-tile').length,
+  text: document.getElementById('gestureLegend').textContent,
+}));
+assert.equal(pointerLegend.tiles, 0);
+assert.match(pointerLegend.text, /双手|悬停/);
+await page.evaluate(() => window.__demo.setGesturePreset('media'));
+await sleep(160);
+assert.equal(await page.evaluate(() => document.querySelectorAll('#gestureLegend .media-tile').length), 7);
 
 await page.evaluate(() => {
   window.__demo.state.mode = 'hand';
