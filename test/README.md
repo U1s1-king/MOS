@@ -41,8 +41,8 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   `wake-gesture` 覆盖张掌 + 食指下指的纯函数与浏览器端切换 / 驻留 / 防重复 / 错误姿态 / 开关持久化）
 - 摄像头 / 模型：`camera-select.mjs`、`camera-pages.mjs`、`real-swipe.mjs`、`features.mjs`、
   `multiface.mjs`
-- Live2D：`live2d.mjs`、`live2d-follow.mjs`、`live2d-interactions.mjs`、`live2d-library.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
-  （`auto-map` 现在断言 20/20 角色映射、参数范围与读回一致；`live2d-follow` 对 Haru 与
+- Live2D：`live2d.mjs`、`live2d-follow.mjs`、`live2d-interactions.mjs`、`live2d-zoom.mjs`、`live2d-library.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
+  （`auto-map` 现在断言 20/20 角色映射、参数范围与读回一致，并覆盖自定义 / 通用 / blink 别名与无范围弱映射提示；`live2d-zoom` 在 1.5 倍 DPR 下验证画布渲染分辨率、滚轮锚点缩放、50%–600% 边界、按钮 / 滑条 / 键盘 / 拖动 / 双击复位与 moc2 + moc3；`live2d-follow` 对 Haru 与
   Shizuku 各做 8 秒真实跟随并断言 `followed:true`；`live2d-interactions` 不需要摄像头 / y4m，
   验证语义表情标签、鼠标看向、点击命中摸头 / 戳脸 / 戳身体、长按抚摸、拖动与双击复位、
   自动待机动作 / 随机表情、待机表演开关与 moc2 + moc3 兼容；`live2d-library` 不需要摄像头 / y4m，

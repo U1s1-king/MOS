@@ -96,76 +96,86 @@ const ROLE_SPECS = {
     filter: { minCutoff: 2.4, beta: 0.75 },
   },
   eyeLOpen: {
-    tokens: ['parameyelopen', 'eyelopen', 'eyeleftopen'],
-    names: [/(左目|左眼|left\s*eye).*(開閉|开闭|open)/i, /eye\s*_?l.*open/i],
+    tokens: ['parameyelopen', 'eyelopen', 'eyeleftopen', 'lefteyeopen', 'eyeopenleft', 'parameyeopenl', 'parameyeopenleft', 'eyeopenl',
+      'parameyeblinkleft', 'parameyeblinkl', 'eyeblinkleft', 'eyeblinkl', 'parameyeblink', 'eyeblink', 'parameyeopen', 'eyeopen'],
+    names: [/(左目|左眼|left\s*eye).*(開閉|开闭|open|blink)/i, /eye\s*_?l.*(open|blink)/i, /(目|眼|eye).*(開閉|开闭|open|blink)/i,
+      /(目|眼|eye).*(?:^|[_\s-])oc(?:$|[_\s-])/i, /(目|眼|eye).*open.?close/i],
     mode: 'eyeOpen', fallback: [0, 1],
     filter: { minCutoff: 2.8, beta: 0.6 },
   },
   eyeROpen: {
-    tokens: ['parameyeropen', 'eyeropen', 'eyerightopen'],
-    names: [/(右目|右眼|right\s*eye).*(開閉|开闭|open)/i, /eye\s*_?r.*open/i],
+    tokens: ['parameyeropen', 'eyeropen', 'eyerightopen', 'righteyeopen', 'eyeopenright', 'parameyeopenr', 'parameyeopenright', 'eyeopenr',
+      'parameyeblinkright', 'parameyeblinkr', 'eyeblinkright', 'eyeblinkr', 'parameyeblink', 'eyeblink', 'parameyeopen', 'eyeopen'],
+    names: [/(右目|右眼|right\s*eye).*(開閉|开闭|open|blink)/i, /eye\s*_?r.*(open|blink)/i, /(目|眼|eye).*(開閉|开闭|open|blink)/i,
+      /(目|眼|eye).*(?:^|[_\s-])oc(?:$|[_\s-])/i, /(目|眼|eye).*open.?close/i],
     mode: 'eyeOpen', fallback: [0, 1],
     filter: { minCutoff: 2.8, beta: 0.6 },
   },
   mouthOpen: {
-    tokens: ['parammouthopeny', 'parammouthopen', 'mouthopeny', 'mouthopen'],
-    names: [/(口|嘴|mouth).*(開閉|开闭|open)/i],
+    tokens: ['parammouthopeny', 'parammouthopen', 'mouthopeny', 'mouthopen',
+      'parammouthopen01', 'parammouthopen1', 'parammouthopen02', 'parammouthopen2', 'mouthopen01', 'mouthopen1', 'mouthopen02', 'mouthopen2'],
+    names: [/(口|嘴|mouth).*(開閉|开闭|open)/i, /(口|嘴|mouth).*(?:^|[_\s-])oc(?:$|[_\s-])/i, /(口|嘴|mouth).*open.?close/i],
     mode: 'positive', fallback: [0, 1],
     filter: { minCutoff: 3.2, beta: 0.9 },
   },
   // 有些 moc2 同时存在 PARAM_MOUTH_FORM（无范围）与 PARAM_MOUTH_FORM_01（-1..1，实际被动作/表情使用），
   // 通过「有界优先」会自动选到真正生效的那个。
   mouthForm: {
-    tokens: ['parammouthform', 'parammouthform01', 'parammouthform1', 'parammouthform02', 'parammouthform2', 'mouthform'],
+    tokens: ['parammouthform', 'parammouthform01', 'parammouthform1', 'parammouthform02', 'parammouthform2', 'mouthform',
+      'parammouthshape', 'mouthshape'],
     names: [/(口|嘴|mouth).*(変形|变形|形状|form)/i],
     mode: 'signed', fallback: [-1, 1],
     filter: { minCutoff: 2.2, beta: 0.5 },
   },
   browLY: {
-    tokens: ['parambrowly', 'browly'],
-    names: [/(左眉|left\s*brow).*(上下|y\b)/i, /brow\s*_?l.*y/i],
+    tokens: ['parambrowly', 'browly', 'parambrowupleft', 'parambrowupl', 'browupleft', 'browupl', 'parambrowlefty', 'browlefty', 'parambrowy', 'browy', 'parambrowup', 'browup'],
+    names: [/(左眉|left\s*brow).*(上下|y\b|up)/i, /brow\s*_?l.*(y|up)/i, /(眉|brow).*(上下|y\b|up)/i,
+      /(眉|brow).*(?:^|[_\s-])tb(?:$|[_\s-])/i, /(眉|brow).*up.?down/i],
     mode: 'signed', fallback: [-1, 1],
     filter: { minCutoff: 2.0, beta: 0.45 },
   },
   browRY: {
-    tokens: ['parambrowry', 'browry'],
-    names: [/(右眉|right\s*brow).*(上下|y\b)/i, /brow\s*_?r.*y/i],
+    tokens: ['parambrowry', 'browry', 'parambrowupright', 'parambrowupr', 'browupright', 'browupr', 'parambrowrighty', 'browrighty', 'parambrowy', 'browy', 'parambrowup', 'browup'],
+    names: [/(右眉|right\s*brow).*(上下|y\b|up)/i, /brow\s*_?r.*(y|up)/i, /(眉|brow).*(上下|y\b|up)/i,
+      /(眉|brow).*(?:^|[_\s-])tb(?:$|[_\s-])/i, /(眉|brow).*up.?down/i],
     mode: 'signed', fallback: [-1, 1],
     filter: { minCutoff: 2.0, beta: 0.45 },
   },
   browLForm: {
-    tokens: ['parambrowlform', 'browlform'],
-    names: [/(左眉|left\s*brow).*(変形|变形|form)/i, /brow\s*_?l.*form/i],
+    tokens: ['parambrowlform', 'browlform', 'parambrowleftform', 'browleftform', 'parambrowform', 'browform'],
+    names: [/(左眉|left\s*brow).*(変形|变形|form)/i, /brow\s*_?l.*form/i, /(眉|brow).*(変形|变形|form|shape)/i,
+      /(眉|brow).*(回転|旋转|角度|rotation|angle|tilt)/i],
     mode: 'signed', fallback: [-1, 1],
     filter: { minCutoff: 2.0, beta: 0.45 },
   },
   browRForm: {
-    tokens: ['parambrowrform', 'browrform'],
-    names: [/(右眉|right\s*brow).*(変形|变形|form)/i, /brow\s*_?r.*form/i],
+    tokens: ['parambrowrform', 'browrform', 'parambrowrightform', 'browrightform', 'parambrowform', 'browform'],
+    names: [/(右眉|right\s*brow).*(変形|变形|form)/i, /brow\s*_?r.*form/i, /(眉|brow).*(変形|变形|form|shape)/i,
+      /(眉|brow).*(回転|旋转|角度|rotation|angle|tilt)/i],
     mode: 'signed', fallback: [-1, 1],
     filter: { minCutoff: 2.0, beta: 0.45 },
   },
   eyeLSmile: {
-    tokens: ['parameyelsmile', 'eyelsmile'],
-    names: [/(左目|左眼|left\s*eye).*(笑|smile)/i, /eye\s*_?l.*smile/i],
+    tokens: ['parameyelsmile', 'eyelsmile', 'parameyesmileleft', 'parameyesmilel', 'eyesmileleft', 'eyesmilel', 'parameyesmile', 'eyesmile'],
+    names: [/(左目|左眼|left\s*eye).*(笑|smile)/i, /eye\s*_?l.*smile/i, /(目|眼|eye).*(笑|smile)/i],
     mode: 'positive', fallback: [0, 1],
     filter: { minCutoff: 2.0, beta: 0.45 },
   },
   eyeRSmile: {
-    tokens: ['parameyersmile', 'eyersmile'],
-    names: [/(右目|右眼|right\s*eye).*(笑|smile)/i, /eye\s*_?r.*smile/i],
+    tokens: ['parameyersmile', 'eyersmile', 'parameyesmileright', 'parameyesmiler', 'eyesmileright', 'eyesmiler', 'parameyesmile', 'eyesmile'],
+    names: [/(右目|右眼|right\s*eye).*(笑|smile)/i, /eye\s*_?r.*smile/i, /(目|眼|eye).*(笑|smile)/i],
     mode: 'positive', fallback: [0, 1],
     filter: { minCutoff: 2.0, beta: 0.45 },
   },
   eyeBallX: {
-    tokens: ['parameyeballx', 'eyeballx'],
-    names: [/(目玉|瞳孔|眼球|eye\s*ball|gaze).*(x|左右)/i],
+    tokens: ['parameyeballx', 'eyeballx', 'parameyegazex', 'eyegazex', 'gazex', 'parameyepupilx', 'eyepupilx'],
+    names: [/(目玉|瞳孔|眼球|eye\s*ball|gaze).*(x|左右)/i, /(eye|目|眼|gaze|視線|视线).*(?:^|[_\s-])lr(?:$|[_\s-])/i],
     mode: 'signed', fallback: [-1, 1],
     filter: { minCutoff: 2.4, beta: 0.6 },
   },
   eyeBallY: {
-    tokens: ['parameyebally', 'eyebally'],
-    names: [/(目玉|瞳孔|眼球|eye\s*ball|gaze).*(y|上下)/i],
+    tokens: ['parameyebally', 'eyebally', 'parameyegazey', 'eyegazey', 'gazey', 'parameyepupily', 'eyepupily'],
+    names: [/(目玉|瞳孔|眼球|eye\s*ball|gaze).*(y|上下)/i, /(eye|目|眼|gaze|視線|视线).*(?:^|[_\s-])tb(?:$|[_\s-])/i],
     mode: 'signed', fallback: [-1, 1],
     filter: { minCutoff: 2.4, beta: 0.6 },
   },
@@ -173,13 +183,13 @@ const ROLE_SPECS = {
   // 有界的 PARAM_BODY_X/Y/Z 上，而 PARAM_BODY_ANGLE_* 是无范围的老参数，靠有界优先自动选前者。
   bodyAngleX: {
     tokens: ['parambodyanglex', 'bodyanglex', 'parambodyx', 'bodyx'],
-    names: [/(体|身体|body).*(回転|旋转|角度).*x/i, /body\s*_?angle.*x/i],
+    names: [/(体|身体|body).*(回転|旋转|角度).*x/i, /body\s*_?angle.*x/i, /(体|身体|body|bust).*(?:^|[_\s-])lr(?:$|[_\s-])/i],
     mode: 'degrees', nominal: [-10, 10], fallback: [-10, 10],
     filter: { minCutoff: 1.5, beta: 0.4 },
   },
   bodyAngleY: {
     tokens: ['parambodyangley', 'bodyangley', 'parambodyy', 'bodyy'],
-    names: [/(体|身体|body).*(回転|旋转|角度).*y/i, /body\s*_?angle.*y/i],
+    names: [/(体|身体|body).*(回転|旋转|角度).*y/i, /body\s*_?angle.*y/i, /(体|身体|body|bust).*(?:^|[_\s-])tb(?:$|[_\s-])/i],
     mode: 'degrees', nominal: [-10, 10], fallback: [-10, 10],
     filter: { minCutoff: 1.5, beta: 0.4 },
   },
@@ -198,7 +208,7 @@ const ROLE_SPECS = {
   // 脸红：Haru 用 ParamTere，Shizuku 用 PARAM_TERE（PARAM_CHEEK 是无范围空参数），
   // 其他模型用 ParamCheek / PARAM_CHEEK / ParamCheek2。
   cheek: {
-    tokens: ['paramcheek', 'paramtere', 'paramcheek2', 'paramtere2', 'cheek', 'tere'],
+    tokens: ['paramcheek', 'paramtere', 'paramcheek2', 'paramtere2', 'cheek', 'tere', 'paramcheek1', 'cheek1', 'paramblush', 'blush'],
     names: [/照れ|脸红|腮红|红晕|cheek|blush/i],
     mode: 'positive', fallback: [0, 1],
     filter: { minCutoff: 1.6, beta: 0.4 },
@@ -219,6 +229,101 @@ const CUBISM2_PROBE_IDS = [
   'PARAM_BREATH', 'PARAM_CHEEK', 'PARAM_CHEEK2', 'PARAM_TERE',
 ];
 
+// 精确别名没命中时，按归一化 ID 的语义词根兜底（覆盖 PARAM_EYE_OPEN_L / ParamsEyeSmile / ParamMouthOpen 等自定义命名）。
+// 只在没有精确 token / cdi3 名称命中时参与打分；仍然遵循「有界参数优先」。
+function fuzzyRoleMatch(role, key) {
+  if (!key || typeof key !== 'string') return -1;
+  const has = (...parts) => parts.every((x) => key.includes(x));
+  const none = (...parts) => parts.every((x) => !key.includes(x));
+  const eyeBase = has('eye') && none('eyebrow');
+  const browKey = key.replace(/eyebrow/g, 'brow');
+  const leftSide = key.includes('left') || key.includes('eyel') || key.includes('browl') || key.endsWith('l');
+  const rightSide = key.includes('right') || key.includes('eyer') || key.includes('browr') || key.endsWith('r');
+  const eyeOpenish = has('open') || has('blink') || has('oc') || has('openclose');
+  // 维度只认结尾 / 开头（避免 eye、body 里的字母 y 被当成 Y 轴）
+  const xDim = key.endsWith('x') || key.endsWith('lr') || key.endsWith('leftright') || key.startsWith('x') || key.startsWith('lr');
+  const yDim = key.endsWith('y') || key.endsWith('tb') || key.endsWith('updown') || key.startsWith('y') || key.startsWith('tb');
+  const zDim = key.endsWith('z') || key.startsWith('z');
+  switch (role) {
+    case 'eyeLOpen': {
+      if (!eyeBase || !eyeOpenish) return -1;
+      if (has('smile') || has('ball') || has('form') || has('double') || has('highlight') || has('scale')) return -1;
+      if (rightSide && !leftSide) return -1;
+      return leftSide ? 0 : 1;
+    }
+    case 'eyeROpen': {
+      if (!eyeBase || !eyeOpenish) return -1;
+      if (has('smile') || has('ball') || has('form') || has('double') || has('highlight') || has('scale')) return -1;
+      if (leftSide && !rightSide) return -1;
+      return rightSide ? 0 : 1;
+    }
+    case 'eyeLSmile': {
+      if (!eyeBase || !has('smile')) return -1;
+      if (has('ball') || has('form')) return -1;
+      if (rightSide && !leftSide) return -1;
+      return leftSide ? 0 : 1;
+    }
+    case 'eyeRSmile': {
+      if (!eyeBase || !has('smile')) return -1;
+      if (has('ball') || has('form')) return -1;
+      if (leftSide && !rightSide) return -1;
+      return rightSide ? 0 : 1;
+    }
+    case 'mouthOpen': {
+      if (!has('mouth') || !(has('open') || has('oc') || has('openclose'))) return -1;
+      if (has('form') || has('shape') || has('smile') || has('scale') || has('lip') || has('frown') || has('pucker') || has('funnel') || has('corner') || has('side')) return -1;
+      return 0;
+    }
+    case 'mouthForm': {
+      if (!has('mouth') || !(has('form') || has('shape') || has('width'))) return -1;
+      if (has('open') || has('smile') || has('lip')) return -1;
+      return 0;
+    }
+    case 'browLY': {
+      if (!has('brow')) return -1;
+      if (has('form') || has('shape') || has('angle') || has('x')) return -1;
+      if (!(browKey.endsWith('y') || has('up') || has('height') || has('tb') || has('updown'))) return -1;
+      if (rightSide && !leftSide) return -1;
+      return leftSide ? 0 : 1;
+    }
+    case 'browRY': {
+      if (!has('brow')) return -1;
+      if (has('form') || has('shape') || has('angle') || has('x')) return -1;
+      if (!(browKey.endsWith('y') || has('up') || has('height') || has('tb') || has('updown'))) return -1;
+      if (leftSide && !rightSide) return -1;
+      return rightSide ? 0 : 1;
+    }
+    case 'browLForm': {
+      if (!has('brow') || !(has('form') || has('shape') || has('rotation') || has('tilt') || has('angle'))) return -1;
+      if (has('open')) return -1;
+      if (rightSide && !leftSide) return -1;
+      return leftSide ? 0 : 1;
+    }
+    case 'browRForm': {
+      if (!has('brow') || !(has('form') || has('shape') || has('rotation') || has('tilt') || has('angle'))) return -1;
+      if (has('open')) return -1;
+      if (leftSide && !rightSide) return -1;
+      return rightSide ? 0 : 1;
+    }
+    case 'eyeBallX': {
+      if (has('brow')) return -1;
+      if (!(has('eyeball') || has('gaze') || has('pupil') || has('iris') || has('eye'))) return -1;
+      return xDim && !yDim ? 0 : -1;
+    }
+    case 'eyeBallY': {
+      if (has('brow')) return -1;
+      if (!(has('eyeball') || has('gaze') || has('pupil') || has('iris') || has('eye'))) return -1;
+      return yDim && !xDim ? 0 : -1;
+    }
+    case 'cheek': return (has('cheek') || has('tere') || has('blush')) ? 0 : -1;
+    case 'breath': return has('breath') ? 0 : -1;
+    case 'bodyAngleX': return (has('body') || has('bust')) && xDim && !has('angle') ? 0 : -1;
+    case 'bodyAngleY': return (has('body') || has('bust')) && yDim && !has('angle') ? 0 : -1;
+    case 'bodyAngleZ': return (has('body') || has('bust')) && zDim && !has('angle') ? 0 : -1;
+    default: return -1;
+  }
+}
+
 function makeFit(role, p, source) {
   const spec = ROLE_SPECS[role] || {};
   const bounded = rangeIsBounded(p.min, p.max);
@@ -226,6 +331,9 @@ function makeFit(role, p, source) {
   const normalized = spec.mode === 'degrees' && bounded
     && Math.max(Math.abs(p.min), Math.abs(p.max)) <= 2.5
     && (p.max - p.min) <= 5;
+  // 部分模型用 blink 参数（0=睁开，1=闭合）代替 eye open；映射时把语义「睁眼量」反向写入。
+  const label = normalizeParamId(`${p.id || ''} ${p.name || ''}`);
+  const inverted = (role === 'eyeLOpen' || role === 'eyeROpen') && label.includes('blink') && !label.includes('open');
   let def = isNum(p.default) ? p.default : defaultForRole(role);
   if (!isNum(def)) def = clamp(0, range[0], range[1]);
   def = clamp(def, range[0], range[1]);
@@ -242,6 +350,7 @@ function makeFit(role, p, source) {
     source: source || 'id',
     name: p.name || '',
     probed: !!p.probed,
+    inverted,
   };
 }
 
@@ -362,12 +471,13 @@ export function buildParamMapping({ catalog, groups, cdi3, availableParams } = {
     return true;
   };
 
-  // 1) 按 ID / cdi3 名称选最优参数；有界范围优先（避免选到无范围的空参数）
+  // 1) 按 ID / cdi3 名称 / 模糊词根选最优参数；有界范围优先（避免选到无范围的空参数）
   for (const role of Object.keys(ROLE_SPECS)) {
     const spec = ROLE_SPECS[role];
     let best = null;
     for (const p of entries) {
       const key = normalizeParamId(p.id);
+      const nameKey = p.name ? normalizeParamId(p.name) : '';
       const tokenIdx = spec.tokens.indexOf(key);
       let base = 0;
       let source = '';
@@ -378,12 +488,22 @@ export function buildParamMapping({ catalog, groups, cdi3, availableParams } = {
         base = 70;
         source = 'name';
       } else {
-        continue;
+        // 精确别名 / cdi3 名称都没命中时，尝试按语义词根兜底
+        let rank = fuzzyRoleMatch(role, key);
+        if (nameKey) {
+          const nameRank = fuzzyRoleMatch(role, nameKey);
+          if (nameRank >= 0 && (rank < 0 || nameRank < rank)) rank = nameRank;
+        }
+        if (rank < 0) continue;
+        base = 62 - rank * 5;
+        source = 'fuzzy';
       }
       const bounded = rangeIsBounded(p.min, p.max);
-      // 有界 +12；同分时 moc 自带参数优先（探测补出来的参数次之）、标准 ID 优先、再按候选顺序
-      const score = base + (bounded ? 12 : 0) + (source === 'id' ? 0.6 : source === 'alias' ? 0.3 : 0.1)
-        - tokenIdx * 0.01 - (p.probed ? 0.4 : 0);
+      // 有界 +18；无范围 -22（优先选真正生效的参数，避开 moc 未定义的空参数）；
+      // 同分时 moc 自带参数优先（探测补出来的参数次之）、标准 ID 优先、再按候选顺序
+      const score = base + (bounded ? 18 : -22)
+        + (source === 'id' ? 0.6 : source === 'alias' ? 0.3 : source === 'name' ? 0.1 : 0)
+        - tokenIdx * 0.01 - (p.probed ? 4 : 0);
       if (!best || score > best.score) best = { p, score, source };
     }
     if (best) setRole(role, best.p.id, best.source);
@@ -425,10 +545,18 @@ export function buildParamMapping({ catalog, groups, cdi3, availableParams } = {
     }
   }
 
+  // 没有范围（moc 里未定义 / 只是动作或表情引用出来的运行时参数）的眼睛、嘴部角色：
+  // 常见于只有固定表情的 moc（例如 moc 只含头 / 身体，没有眼睛 / 嘴的参数）。仍保留映射（有些旧模型靠兜底范围也能动），
+  // 但会在状态栏里提示，避免用户以为一定是软件没映射。
+  const weakRoles = Object.keys(fit).filter((r) => fit[r] && fit[r].bounded === false);
+  const weakEyeMouth = ['eyeLOpen', 'eyeROpen', 'mouthOpen'].filter((r) => !roles[r] || (fit[r] && fit[r].bounded === false));
+
   return {
     roles,
     fit,
     skipped,
+    weakRoles,
+    weakEyeMouth,
     available: entries.length,
     groups: { eyeBlink: eyeGroupIds, lipSync: lipGroupIds },
   };
@@ -452,6 +580,13 @@ export function fitRoleValue(role, raw, meta) {
     return clamp(v, min, max);
   }
   if (meta.mode === 'eyeOpen') {
+    if (meta.inverted) {
+      // blink 参数：默认 / 最小值通常是睁开，最大值是闭合；把语义「睁眼量」反转写入
+      const open = clamp(isNum(meta.default) ? meta.default : min, min, max);
+      const closed = clamp(max, min, max);
+      const closeAmt = 1 - clamp(v, 0, 1);
+      return clamp(open + (closed - open) * closeAmt, min, max);
+    }
     const closed = clamp(0, min, max);
     let open = clamp(meta.default, min, max);
     if (!(open > closed)) open = max;
@@ -812,15 +947,24 @@ export class Live2DView {
     this.urls = [];
     this.idleTimer = 0;
     this.natural = { w: 1, h: 1 };
+    // 舞台缩放 / 画质：zoom 是相对「适应舞台」的倍率；画布按屏幕 DPR 渲染（最多 2.5 倍），避免高分屏发糊
+    this.zoom = 1;
+    this._zoomMin = 0.5;
+    this._zoomMax = 6;
+    this._baseScale = 1;
+    this._viewReady = false;
+    this.onZoom = null;
+    this._touches = new Map();
+    this._pinch = null;
     this.onStatus = () => {};
     this.paramMap = {};
     this.availableParams = null;
     this._catalog = [];
     this.filters = new Map();
     this._lastUpdate = 0;
-    this.mappingDebug = {
-      roles: {}, available: null, values: {}, targets: {}, fit: {},
-      skipped: [], fittedCount: 0, roleCount: 0, autoFit: true,
+  this.mappingDebug = {
+    roles: {}, available: null, values: {}, targets: {}, fit: {},
+    skipped: [], weakRoles: [], weakEyeMouth: [], fittedCount: 0, roleCount: 0, autoFit: true,
       parameterCount: 0, applying: 'none', holding: false,
       cdi3: false, groups: { eyeBlink: [], lipSync: [] },
     };
@@ -942,6 +1086,7 @@ export class Live2DView {
       this.canvas = fresh;
     }
     const rect = this.container.getBoundingClientRect();
+    const resolution = this._renderResolution();
     const app = new PIXI.Application({
       view: this.canvas,
       width: Math.max(1, Math.floor(rect.width || 800)),
@@ -949,26 +1094,104 @@ export class Live2DView {
       backgroundAlpha: 0,
       antialias: true,
       autoStart: true,
+      autoDensity: false,
+      resolution,
+      powerPreference: 'high-performance',
     });
+    try {
+      if (PIXI.settings) {
+        if (PIXI.SCALE_MODES && PIXI.SCALE_MODES.LINEAR != null) PIXI.settings.SCALE_MODE = PIXI.SCALE_MODES.LINEAR;
+        if ('ROUND_PIXELS' in PIXI.settings) PIXI.settings.ROUND_PIXELS = false;
+      }
+    } catch {}
     this.app = app;
     this.runtime = mod;
     this.kind = kind;
     return mod;
   }
 
-  fit() {
+  _renderResolution() {
+    const dpr = typeof window !== 'undefined' ? (Number(window.devicePixelRatio) || 1) : 1;
+    return Math.min(2.5, Math.max(1, dpr));
+  }
+
+  _syncResolution() {
+    if (!this.app || !this.app.renderer) return;
+    const target = this._renderResolution();
+    try {
+      if (Math.abs((this.app.renderer.resolution || 1) - target) > 0.01) this.app.renderer.resolution = target;
+    } catch {}
+  }
+
+  _applyZoom() {
+    if (!this.model) return;
+    this.model.scale.set((this._baseScale || 1) * this.zoom);
+  }
+
+  _clampModel() {
+    if (!this.model || !this.stageSize) return;
+    const { w, h } = this.stageSize;
+    this.model.x = clamp(this.model.x, -w * 0.25, w * 1.25);
+    this.model.y = clamp(this.model.y, -h * 0.25, h * 1.25);
+  }
+
+  _notifyZoom() {
+    try { this.onZoom?.(this.zoom); } catch {}
+  }
+
+  // 以 clientX/clientY 为锚点缩放（滚轮 / 按钮 / 滑条）；不传坐标时以舞台中心缩放
+  setZoom(next, clientX = null, clientY = null) {
+    if (!this.model || !this.stageSize) return this.zoom;
+    const old = this.zoom || 1;
+    const z = clamp(Number.isFinite(Number(next)) ? Number(next) : 1, this._zoomMin, this._zoomMax);
+    if (Math.abs(z - old) < 0.0005) {
+      this._notifyZoom();
+      return this.zoom;
+    }
+    let px = this.stageSize.w * 0.5;
+    let py = this.stageSize.h * 0.52;
+    if (clientX != null && clientY != null && this.canvas) {
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        px = clamp(clientX - rect.left, 0, rect.width) * (this.stageSize.w / rect.width);
+        py = clamp(clientY - rect.top, 0, rect.height) * (this.stageSize.h / rect.height);
+      }
+    }
+    // 让指针下的内容在缩放后仍留在指针下
+    this.model.x = px - (px - this.model.x) * (z / old);
+    this.model.y = py - (py - this.model.y) * (z / old);
+    this.zoom = z;
+    this._applyZoom();
+    this._clampModel();
+    this._notifyZoom();
+    return this.zoom;
+  }
+
+  zoomBy(factor, clientX = null, clientY = null) {
+    return this.setZoom((this.zoom || 1) * (Number(factor) || 1), clientX, clientY);
+  }
+
+  fit(reset = true) {
     if (!this.app || !this.model) return;
     const rect = this.container.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width || 800));
     const h = Math.max(1, Math.floor(rect.height || 600));
+    this._syncResolution();
     this.app.renderer.resize(w, h);
     const { w: nw, h: nh } = this.natural;
-    const scale = Math.min(w / nw, h / nh) * 0.98;
-    this.model.scale.set(scale);
-    this.model.anchor.set(0.5, 0.5);
-    this.model.x = w * 0.5;
-    this.model.y = h * 0.52;
+    this._baseScale = Math.min(w / nw, h / nh) * 0.98;
     this.stageSize = { w, h };
+    this.model.anchor.set(0.5, 0.5);
+    if (reset || !this._viewReady) {
+      this.zoom = 1;
+      this.model.x = w * 0.5;
+      this.model.y = h * 0.52;
+      this._viewReady = true;
+    } else {
+      this._clampModel();
+    }
+    this._applyZoom();
+    this._notifyZoom();
   }
 
   resize() {
@@ -976,8 +1199,9 @@ export class Live2DView {
     const rect = this.container.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width || 800));
     const h = Math.max(1, Math.floor(rect.height || 600));
+    this._syncResolution();
     this.app.renderer.resize(w, h);
-    this.fit();
+    this.fit(false);
   }
 
   async loadModel({ url, files, kind, name, expressions, motions, expressionHints, revoke, displayInfoUrl, groups, availableParams, cdi3 }) {
@@ -1036,7 +1260,8 @@ export class Live2DView {
     model.y = 0;
     this.app.stage.addChild(model);
     this.natural = { w: Math.max(1, model.width), h: Math.max(1, model.height) };
-    this.fit();
+    this._viewReady = false;
+    this.fit(true);
     this.urls = revoke ? [...revoke] : [];
 
     // 自动映射：core 参数目录（ID + 范围 + 默认值）+ cdi3 名称 + Groups
@@ -1080,6 +1305,8 @@ export class Live2DView {
       probedCount: catalog.filter((p) => p && p.probed).length,
       fit: mapping.fit,
       skipped: mapping.skipped,
+      weakRoles: mapping.weakRoles || [],
+      weakEyeMouth: mapping.weakEyeMouth || [],
       values: {},
       targets: {},
       applying: 'none',
@@ -1315,6 +1542,20 @@ export class Live2DView {
     const onDown = (e) => {
       if (!this.active || !this.model) return;
       if (e.button != null && e.button !== 0) return;
+      if (e.pointerType === 'touch') {
+        this._touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this._touches.size === 2) {
+          const pts = [...this._touches.values()];
+          this._pinch = {
+            dist: Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)),
+            zoom: this.zoom || 1,
+          };
+          this._drag = null;
+          this.container.classList.remove('pressing');
+          try { if (this.container.setPointerCapture && e.pointerId != null) this.container.setPointerCapture(e.pointerId); } catch {}
+          return;
+        }
+      }
       const rect = this.canvas.getBoundingClientRect();
       this._drag = {
         id: e.pointerId, sx: e.clientX, sy: e.clientY,
@@ -1327,6 +1568,17 @@ export class Live2DView {
       try { if (this.container.setPointerCapture && e.pointerId != null) this.container.setPointerCapture(e.pointerId); } catch {}
     };
     const onMove = (e) => {
+      if (e.pointerType === 'touch' && this._touches.has(e.pointerId)) {
+        this._touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (this._pinch && this._touches.size >= 2 && this.model) {
+        const pts = [...this._touches.values()].slice(0, 2);
+        const dist = Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        this.setZoom(this._pinch.zoom * (dist / this._pinch.dist), midX, midY);
+        return;
+      }
       const d = this._drag;
       if (!d || (d.id != null && e.pointerId != null && d.id !== e.pointerId)) return;
       const dx = e.clientX - d.sx;
@@ -1342,6 +1594,19 @@ export class Live2DView {
       }
     };
     const onUp = (e) => {
+      if (e.pointerType === 'touch' && this._touches.has(e.pointerId)) {
+        this._touches.delete(e.pointerId);
+        if (this._touches.size < 2) this._pinch = null;
+        if (!this._drag) {
+          this.container.classList.remove('pressing', 'dragging');
+          try {
+            if (this.container.hasPointerCapture && e.pointerId != null && this.container.hasPointerCapture(e.pointerId)) {
+              this.container.releasePointerCapture(e.pointerId);
+            }
+          } catch {}
+          return;
+        }
+      }
       const d = this._drag;
       if (!d || (d.id != null && e.pointerId != null && d.id !== e.pointerId)) return;
       this._drag = null;
@@ -1370,7 +1635,16 @@ export class Live2DView {
     };
     const onCancel = () => {
       this._drag = null;
+      this._pinch = null;
+      this._touches.clear();
       this.container.classList.remove('pressing', 'dragging');
+    };
+    const onWheel = (e) => {
+      if (!this.active || !this.model) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 400 : 1);
+      const delta = clamp((Number(e.deltaY) || 0) * unit, -240, 240);
+      this.zoomBy(Math.exp(-delta * 0.0017), e.clientX, e.clientY);
     };
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerup', onUp);
@@ -1378,7 +1652,8 @@ export class Live2DView {
     this.container.addEventListener('pointerleave', onLeave);
     this.container.addEventListener('pointerdown', onDown);
     this.container.addEventListener('pointermove', onMove);
-    this._stageHandlers = { onPointerMove, onLeave, onDown, onMove, onUp, onCancel };
+    this.container.addEventListener('wheel', onWheel, { passive: false });
+    this._stageHandlers = { onPointerMove, onLeave, onDown, onMove, onUp, onCancel, onWheel };
   }
 
   _unbindStage() {
@@ -1391,14 +1666,17 @@ export class Live2DView {
       this.container.removeEventListener('pointerleave', h.onLeave);
       this.container.removeEventListener('pointerdown', h.onDown);
       this.container.removeEventListener('pointermove', h.onMove);
+      if (h.onWheel) this.container.removeEventListener('wheel', h.onWheel);
       this.container.classList.remove('pressing', 'dragging');
     }
+    this._touches.clear();
+    this._pinch = null;
     this._stageHandlers = null;
   }
 
   resetStage() {
     if (!this.model) return false;
-    this.fit();
+    this.fit(true);
     this._lastTap = null;
     this._drag = null;
     if (this.container) this.container.classList.remove('pressing', 'dragging');

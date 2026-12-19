@@ -621,6 +621,18 @@ function buildUI() {
   }
   const l2dReset = $('live2dResetPos');
   if (l2dReset) l2dReset.addEventListener('click', () => { if (live2dView && live2dView.model) live2dView.resetStage(); });
+  const l2dZoomIn = $('live2dZoomIn');
+  if (l2dZoomIn) l2dZoomIn.addEventListener('click', () => { if (live2dView && live2dView.model) live2dView.zoomBy(1.2); });
+  const l2dZoomOut = $('live2dZoomOut');
+  if (l2dZoomOut) l2dZoomOut.addEventListener('click', () => { if (live2dView && live2dView.model) live2dView.zoomBy(1 / 1.2); });
+  const l2dZoomFit = $('live2dZoomFit');
+  if (l2dZoomFit) l2dZoomFit.addEventListener('click', () => { if (live2dView && live2dView.model) live2dView.resetStage(); });
+  const l2dZoomRange = $('live2dZoomRange');
+  if (l2dZoomRange) {
+    l2dZoomRange.addEventListener('input', () => {
+      if (live2dView && live2dView.model) live2dView.setZoom(Number(l2dZoomRange.value) / 100);
+    });
+  }
   const l2dPage = document.querySelector('.page-live2d');
   if (l2dPage) {
     l2dPage.addEventListener('dragover', (e) => { e.preventDefault(); l2dPage.classList.add('dragging'); });
@@ -2116,8 +2128,9 @@ function ensureLive2D() {
       };
       live2dView.onReset = (kind) => {
         if (kind === 'dragged') setLive2DStatus('已移动模型 · 双击或点“复位模型”还原', 'ok');
-        else setLive2DStatus('模型已复位到舞台中央', 'ok');
+        else setLive2DStatus('模型已复位到舞台中央（缩放 100%）', 'ok');
       };
+      live2dView.onZoom = (z) => syncLive2DZoom(z);
       live2dView.setAuto(live2dAuto);
       live2dView.resize();
       live2dView.setActive(PAGES[state.page].id === 'live2d');
@@ -2133,6 +2146,15 @@ function ensureLive2D() {
     }
   })();
   return live2dInitPromise;
+}
+
+// 同步缩放滑条 / 百分比显示（滚轮、按钮、双击复位都会触发）
+function syncLive2DZoom(z) {
+  const pct = Math.round(clamp(Number(z) || 1, 0.5, 6) * 100);
+  const range = $('live2dZoomRange');
+  if (range) range.value = String(pct);
+  const label = $('live2dZoomValue');
+  if (label) label.textContent = `${pct}%`;
 }
 
 function renderLive2DMotons(list) {
@@ -5045,7 +5067,16 @@ function mappingSummary(r) {
   const m = r && r.mapping;
   if (!m) return '';
   const n = Object.values(m.roles || {}).filter(Boolean).length;
-  return ` · 自动映射 ${n} 个参数${m.available ? `（模型参数 ${m.available}）` : ''}`;
+  const base = ` · 自动映射 ${n} 个参数${m.available ? `（模型参数 ${m.available}）` : ''}`;
+  // moc 没有定义眼睛 / 嘴部参数（常见于只有固定表情的模型）：给出明确提示，别让用户误以为映射没生效
+  const weakEyeMouth = Array.isArray(m.weakEyeMouth) ? m.weakEyeMouth : [];
+  if (weakEyeMouth.length) {
+    const names = [];
+    if (weakEyeMouth.includes('eyeLOpen') || weakEyeMouth.includes('eyeROpen')) names.push('眼睛');
+    if (weakEyeMouth.includes('mouthOpen')) names.push('嘴部');
+    return base + ` · 注意：该模型 moc 里${names.join('/')}参数不完整（无有效范围），闭眼/张嘴可能不生效；可换带完整表情参数的模型`;
+  }
+  return base;
 }
 
 /* ============================================================
@@ -5196,6 +5227,26 @@ window.addEventListener('keydown', (e) => {
       if (document.fullscreenElement) document.exitFullscreen();
       else document.documentElement.requestFullscreen?.();
       break;
+    case '+':
+    case '=':
+      if (PAGES[state.page].id === 'live2d' && live2dView && live2dView.model) {
+        e.preventDefault();
+        live2dView.zoomBy(1.2);
+      }
+      break;
+    case '-':
+    case '_':
+      if (PAGES[state.page].id === 'live2d' && live2dView && live2dView.model) {
+        e.preventDefault();
+        live2dView.zoomBy(1 / 1.2);
+      }
+      break;
+    case '0':
+      if (PAGES[state.page].id === 'live2d' && live2dView && live2dView.model) {
+        e.preventDefault();
+        live2dView.resetStage();
+      }
+      break;
     case 'r':
       applyPage(pageIndex, { source: '刷新页面', silent: true });
       break;
@@ -5343,9 +5394,10 @@ window.__demo = {
       ready: !!live2dView,
       loaded: live2dLoaded,
       auto: live2dAuto,
-      activeKey: live2dLibrary.activeKey,
-      library: live2dLibrarySnapshot(),
-      instance: live2dView,
+    activeKey: live2dLibrary.activeKey,
+    library: live2dLibrarySnapshot(),
+    instance: live2dView,
+    zoom: live2dView ? { zoom: live2dView.zoom, resolution: live2dView.app?.renderer?.resolution || 1 } : null,
       expressionHints: live2dView ? live2dView.exprHints.map((h) => ({ ...h })) : [],
       quickReactions: live2dView ? live2dView.quickReactions.map((r) => ({ ...r })) : [],
       hitAreas: live2dView ? live2dView.hitAreas.slice() : [],

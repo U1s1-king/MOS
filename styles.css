@@ -1060,6 +1060,7 @@ body.green-bg, body.green-bg #app, body.green-bg #stage { background: #00b140 !i
 .live2d-help ul { margin: 6px 0 0; padding-left: 16px; line-height: 1.65; display: flex; flex-direction: column; gap: 3px; }
 .live2d-help code { font-family: var(--mono); font-size: 9.5px; background: #fff0f5; padding: 0 3px; border-radius: 4px; }
 .page-live2d:not(.has-model) .live2d-live,
+.page-live2d:not(.has-model) .live2d-viewbar,
 .page-live2d:not(.has-model) .live2d-quick,
 .page-live2d:not(.has-model) .live2d-hint,
 .page-live2d:not(.has-model) .live2d-motion,
@@ -1078,6 +1079,33 @@ body.green-bg, body.green-bg #app, body.green-bg #stage { background: #00b140 !i
 .live2d-live { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 10px; }
 .live2d-live .toggle { flex: 1 1 190px; font-size: 11px; line-height: 1.5; }
 .live2d-live .btn { flex: none; padding: 6px 10px; font-size: 11px; }
+.live2d-viewbar {
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 0 10px; padding: 6px 8px;
+  border: 1px solid #ffe0ea; border-radius: 12px;
+  background: rgba(255, 250, 252, 0.86);
+  font-size: 10px; color: #8a3452;
+}
+.live2d-viewbar-label { flex: none; font-weight: 600; letter-spacing: .04em; }
+.live2d-zoom-range {
+  flex: 1 1 80px; min-width: 64px; height: 18px;
+  accent-color: #d95b86; cursor: pointer;
+}
+.live2d-zoom-value {
+  flex: none; min-width: 38px; text-align: right;
+  font-family: var(--mono); font-size: 10px; font-weight: 600; color: #a13e60;
+}
+.l2d-zoom-btn {
+  flex: none; width: 24px; height: 24px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #ffd3e1; border-radius: 8px;
+  background: #fffafc; color: #a13e60;
+  font-family: var(--mono); font-size: 14px; line-height: 1; cursor: pointer;
+  transition: background .15s, border-color .15s, transform .15s;
+}
+.l2d-zoom-btn:hover { background: #ffeaf2; border-color: #f3a9c2; }
+.l2d-zoom-btn:active { transform: scale(.94); }
+.live2d-viewbar .btn { flex: none; padding: 4px 8px; font-size: 10px; }
 .live2d-quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .live2d-quick:empty { display: none; }
 .live2d-quick .btn { padding: 6px 10px; font-size: 11px; border-radius: 999px; }

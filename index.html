@@ -125,6 +125,14 @@
         <div class="eyebrow">LIVE2D STUDIO</div>
         <h2>模型库与舞台</h2>
         <p class="live2d-lead">选一个总文件夹，自动找出里面所有 Live2D 模型并列出；也可以把模型文件夹 / 多个模型直接拖进来。文件只在本机读取，不会上传。</p>
+        <div class="live2d-viewbar" aria-label="模型缩放">
+          <span class="live2d-viewbar-label">缩放</span>
+          <button class="l2d-zoom-btn" id="live2dZoomOut" type="button" aria-label="缩小" title="缩小（滚轮向下 / -）">−</button>
+          <input class="live2d-zoom-range" id="live2dZoomRange" type="range" min="50" max="600" step="1" value="100" aria-label="模型缩放比例" />
+          <span class="live2d-zoom-value" id="live2dZoomValue">100%</span>
+          <button class="l2d-zoom-btn" id="live2dZoomIn" type="button" aria-label="放大" title="放大（滚轮向上 / +）">+</button>
+          <button class="btn ghost small" id="live2dZoomFit" type="button" title="恢复到适应舞台（也可双击模型 / 按 0）">适应</button>
+        </div>
         <section class="live2d-library" id="live2dLibrary" aria-label="Live2D 模型库">
           <div class="live2d-lib-head"><span>模型库</span><span class="live2d-lib-stats" id="live2dLibStats"></span></div>
           <div class="live2d-actions">
@@ -148,7 +156,7 @@
           <button class="btn ghost small" id="live2dResetPos" type="button">复位模型</button>
         </div>
         <div class="live2d-quick" id="live2dQuick" role="group" aria-label="快速互动"></div>
-        <p class="live2d-hint">点击模型 / 长按抚摸 / 拖动模型 / 双击复位 · 鼠标移动会看向指针 · 动作与表情按语义自动命名</p>
+        <p class="live2d-hint">滚轮 / 缩放条放大缩小（50%–600%）· 拖动模型 · 双击复位 · 点击模型 / 长按抚摸 · 鼠标移动会看向指针 · 动作与表情按语义自动命名</p>
         <div class="live2d-motion">
           <select id="live2dMotion" aria-label="动作组"></select>
           <button class="btn" id="live2dPlay">播放动作</button>
@@ -162,6 +170,8 @@
             <li>选“总文件夹”后会列出里面所有模型，点列表即可切换，不用重新选文件夹。</li>
             <li>也支持拖入模型文件夹 / 多个模型；静态托管或非本机访问时回退为浏览器原生选择（Folder handle 权限由浏览器管理）。</li>
             <li>本机文件夹只记录路径；刷新 / 重启后直接重新扫描，不需要“重新授权”。文件只在本机读取。</li>
+            <li><strong>缩放与清晰度</strong>：鼠标滚轮（或左下“缩放”滑条 / +− 按钮）可把模型放大到 600%、缩小到 50%；拖动模型移动位置，双击、“适应”或按 <code>0</code> 复位。画布按屏幕 DPI 渲染（最高 2.5 倍），高分屏不再发虚；放大超过模型贴图本身分辨率时仍会受原图清晰度限制（想更清晰需要更高分辨率贴图的模型）。</li>
+            <li><strong>面部映射</strong>：自动映射 20 个语义角色（头 / 身体、眼开合、嘴张开 / 嘴形、眉、眼笑、眼球、呼吸、脸红），并兼容单眼 / 通用命名、blink 反向参数与模糊别名；moc 本身没有眼睛 / 嘴部参数时（只带固定表情的模型）状态栏会明确提示。</li>
             <li>Live2D Cubism Core 与示例模型受 Live2D 许可约束，不随仓库分发；放置方式见 docs/LIVE2D_SETUP.md。</li>
           </ul>
         </details>

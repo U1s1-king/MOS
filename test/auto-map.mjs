@@ -99,6 +99,79 @@ check(cm.roles.cheek === 'Param33' && cm.roles.breath === 'Param34', 'cdi3 名�
 check(cm.roles.mouthOpen === 'Param32' && cm.fit.mouthOpen.source === 'group', 'LipSync Group 应覆盖嘴张开参数并标记 source=group');
 check(cm.roles.mouthForm === 'Param32' && cm.fit.mouthForm.source === 'name', 'cdi3 名称应把「口 変形」映射到嘴形');
 
+// 自定义命名 / 单眼通用 / 模糊别名：PARAM_EYE_OPEN_L、PARAM_MOUTH_OPEN、PARAM_BROW_UP_L、PARAM_EYE_SMILE_L 等
+const aliasLike = mk([
+  ['PARAM_EYE_OPEN_L', 0, 1, 1], ['PARAM_EYE_OPEN_R', 0, 1, 1],
+  ['PARAM_EYE_SMILE_L', 0, 1, 0], ['PARAM_EYE_SMILE_R', 0, 1, 0],
+  ['PARAM_MOUTH_OPEN', 0, 1, 0], ['PARAM_MOUTH_SHAPE', -1, 1, 0],
+  ['PARAM_BROW_UP_L', -1, 1, 0], ['PARAM_BROW_UP_R', -1, 1, 0],
+  ['PARAM_BROW_FORM_L', -1, 1, 0], ['PARAM_BROW_FORM_R', -1, 1, 0],
+  ['PARAM_CHEEK_BLUSH', 0, 1, 0], ['PARAM_GAZE_X', -1, 1, 0], ['PARAM_GAZE_Y', -1, 1, 0],
+]);
+const am = buildParamMapping({ catalog: aliasLike });
+check(am.roles.eyeLOpen === 'PARAM_EYE_OPEN_L' && am.roles.eyeROpen === 'PARAM_EYE_OPEN_R', `自定义 EYE_OPEN_L/R 应命中：${JSON.stringify(am.roles)}`);
+check(am.roles.mouthOpen === 'PARAM_MOUTH_OPEN', `PARAM_MOUTH_OPEN 应命中嘴张开，实际 ${am.roles.mouthOpen}`);
+check(am.roles.mouthForm === 'PARAM_MOUTH_SHAPE', `PARAM_MOUTH_SHAPE 应命中嘴形，实际 ${am.roles.mouthForm}`);
+check(am.roles.browLY === 'PARAM_BROW_UP_L' && am.roles.browRY === 'PARAM_BROW_UP_R', `BROW_UP_L/R 应命中眉毛上下：${am.roles.browLY}/${am.roles.browRY}`);
+check(am.roles.browLForm === 'PARAM_BROW_FORM_L' && am.roles.browRForm === 'PARAM_BROW_FORM_R', 'BROW_FORM_L/R 应命中眉形');
+check(am.roles.eyeLSmile === 'PARAM_EYE_SMILE_L' && am.roles.eyeRSmile === 'PARAM_EYE_SMILE_R', 'EYE_SMILE_L/R 应命中眼笑');
+check(am.roles.eyeBallX === 'PARAM_GAZE_X' && am.roles.eyeBallY === 'PARAM_GAZE_Y', 'GAZE_X/Y 应命中眼球');
+check(am.roles.cheek === 'PARAM_CHEEK_BLUSH', 'CHEEK_BLUSH 应命中脸红');
+
+// 单眼 / 通用参数兜底：只有一个 ParamEyeOpen / ParamEyeSmile / ParamBrowY 时，左右都映射到它
+const genericLike = mk([
+  ['ParamEyeOpen', 0, 1, 1], ['ParamEyeSmile', 0, 1, 0], ['ParamMouthOpen', 0, 1, 0],
+  ['ParamBrowY', -1, 1, 0], ['ParamBrowForm', -1, 1, 0], ['ParamNotBlinkSmile', 0, 1, 0],
+]);
+const gm = buildParamMapping({ catalog: genericLike });
+check(gm.roles.eyeLOpen === 'ParamEyeOpen' && gm.roles.eyeROpen === 'ParamEyeOpen', `通用 ParamEyeOpen 应同时映射左右眼：${gm.roles.eyeLOpen}/${gm.roles.eyeROpen}`);
+check(gm.roles.eyeLSmile === 'ParamEyeSmile' && gm.roles.eyeRSmile === 'ParamEyeSmile', '通用 ParamEyeSmile 应同时映射左右眼笑');
+check(gm.roles.mouthOpen === 'ParamMouthOpen', `通用 ParamMouthOpen 应命中嘴张开，实际 ${gm.roles.mouthOpen}`);
+check(gm.roles.browLY === 'ParamBrowY' && gm.roles.browRY === 'ParamBrowY', '通用 ParamBrowY 应同时映射左右眉');
+
+// blink 参数（0=睁眼，1=闭眼）：反向映射
+const blinkLike = mk([
+  ['PARAM_EYE_BLINK_L', 0, 1, 0], ['PARAM_EYE_BLINK_R', 0, 1, 0], ['PARAM_MOUTH_OPEN_Y', 0, 1, 0],
+]);
+const bm = buildParamMapping({ catalog: blinkLike });
+check(bm.roles.eyeLOpen === 'PARAM_EYE_BLINK_L' && bm.roles.eyeROpen === 'PARAM_EYE_BLINK_R', 'blink 参数应能映射到眼开合');
+check(bm.fit.eyeLOpen.inverted === true && bm.fit.eyeROpen.inverted === true, 'blink 参数应标记 inverted');
+check(fitRoleValue('eyeLOpen', 1, bm.fit.eyeLOpen) === 0 && fitRoleValue('eyeLOpen', 0, bm.fit.eyeLOpen) === 1, 'blink 参数：睁眼 1 写 0、闭眼 0 写 1');
+
+// 无范围的眼睛 / 嘴部参数（moc 未定义，只是动作 / 表情引用的运行时参数）：标记 weak，供状态栏提示
+const weakLike = mk([
+  ['PARAM_ANGLE_X', -30, 30, 0],
+  ['PARAM_EYE_L_OPEN', -1000000, 1000000, 0], ['PARAM_EYE_R_OPEN', -1000000, 1000000, 0], ['PARAM_MOUTH_OPEN_Y', -1000000, 1000000, 0],
+]);
+const wm = buildParamMapping({ catalog: weakLike });
+check(wm.roles.eyeLOpen === 'PARAM_EYE_L_OPEN' && wm.fit.eyeLOpen.bounded === false, '无范围眼参数应仍被映射但标记无范围');
+check(Array.isArray(wm.weakEyeMouth) && wm.weakEyeMouth.length === 3, `无范围眼/嘴参数应进入 weakEyeMouth，实际 ${JSON.stringify(wm.weakEyeMouth)}`);
+check(hm.weakEyeMouth.length === 0 && sm.weakEyeMouth.length === 0, 'Haru / Shizuku 的有界眼睛嘴部参数不应产生 weak 提示');
+
+// cdi3 自定义英文名：eye_OC / mouth_OC / eye_LR / eye_TB / eyebrow_tb / eyebrow_rotation / bust_LR / bust_TB
+const ocLike = [
+  { id: 'Param7', min: 0, max: 1, default: 1, name: 'eye_OC' },
+  { id: 'Param8', min: -1, max: 1, default: 0, name: 'eye_LR' },
+  { id: 'Param9', min: -1, max: 1, default: 0, name: 'eye_TB' },
+  { id: 'Param11', min: -1, max: 1, default: 0, name: 'eyebrow_tb' },
+  { id: 'Param12', min: -1, max: 1, default: 0, name: 'eyebrow_rotation' },
+  { id: 'Param17', min: 0, max: 1, default: 0, name: 'mouth_OC' },
+  { id: 'Param4', min: -1, max: 1, default: 0, name: 'bust_TB' },
+  { id: 'Param5', min: -1, max: 1, default: 0, name: 'bust_LR' },
+  { id: 'Param25', min: 0, max: 1, default: 0, name: 'fx_breath' },
+  { id: 'Param3', min: -1, max: 1, default: 0, name: 'top_body_shake' },
+];
+const om = buildParamMapping({ catalog: ocLike });
+check(om.roles.eyeLOpen === 'Param7' && om.roles.eyeROpen === 'Param7', `eye_OC 应同时映射左右眼：${om.roles.eyeLOpen}/${om.roles.eyeROpen}`);
+check(om.roles.mouthOpen === 'Param17', `mouth_OC 应映射嘴张开，实际 ${om.roles.mouthOpen}`);
+check(om.roles.eyeBallX === 'Param8' && om.roles.eyeBallY === 'Param9', `eye_LR / eye_TB 应映射眼球：${om.roles.eyeBallX}/${om.roles.eyeBallY}`);
+check(om.roles.browLY === 'Param11' && om.roles.browRY === 'Param11', `eyebrow_tb 应映射眉毛上下：${om.roles.browLY}/${om.roles.browRY}`);
+check(om.roles.browLForm === 'Param12' && om.roles.browRForm === 'Param12', `eyebrow_rotation 应映射眉形：${om.roles.browLForm}/${om.roles.browRForm}`);
+check(om.roles.bodyAngleX === 'Param5' && om.roles.bodyAngleY === 'Param4', `bust_LR / bust_TB 应映射身体：${om.roles.bodyAngleX}/${om.roles.bodyAngleY}`);
+check(om.roles.breath === 'Param25', `fx_breath 应映射呼吸，实际 ${om.roles.breath}`);
+check(om.weakEyeMouth.length === 0, 'OC 模型眼睛 / 嘴部为有界参数，不应标 weak');
+check(fitRoleValue('eyeLOpen', 1, om.fit.eyeLOpen) === 1 && fitRoleValue('eyeLOpen', 0, om.fit.eyeLOpen) === 0, 'eye_OC 的睁 / 闭应映射到默认值 / 0');
+
 /* --------------------------- 2) 浏览器端实测 --------------------------- */
 const browser = await puppeteer.launch({
   executablePath: CHROME,
