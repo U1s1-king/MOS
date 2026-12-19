@@ -128,7 +128,7 @@
         <section class="live2d-library" id="live2dLibrary" aria-label="Live2D 模型库">
           <div class="live2d-lib-head"><span>模型库</span><span class="live2d-lib-stats" id="live2dLibStats"></span></div>
           <div class="live2d-actions">
-            <button class="btn primary" id="live2dPick" type="button">选择文件夹（扫描全部模型）</button>
+            <button class="btn primary" id="live2dPick" type="button" title="打开应用内文件夹浏览器（可直接粘贴本机路径）">选择文件夹（扫描全部模型）</button>
             <button class="btn ghost small" id="live2dRescanAll" type="button" title="重新扫描已添加的文件夹">重新扫描</button>
           </div>
           <div class="live2d-demo-row">
@@ -158,9 +158,10 @@
           <summary>模型怎么放 / 加载说明</summary>
           <ul>
             <li>支持 moc3（<code>model3.json</code> / <code>*.model3.json</code>）与 moc2（<code>model.json</code> / <code>*.model.json</code>）；模型可以放在总文件夹的任意子文件夹里。</li>
+            <li>桌面应用 / 本机服务下默认打开<strong>应用内文件夹浏览器</strong>：可直接粘贴本机路径（如 <code>E:\Live2D模型</code>），不弹系统原生选择窗口或权限请求；文件夹按路径记住，重启后自动恢复。需要原生窗口时可点“系统选择器”。</li>
             <li>选“总文件夹”后会列出里面所有模型，点列表即可切换，不用重新选文件夹。</li>
-            <li>也支持拖入模型文件夹 / 多个模型；不支持记住文件夹的浏览器会回退为普通选择（重启后需重选）。</li>
-            <li>刷新后若提示“需要重新授权”，点文件夹上的“重新连接”即可；文件只在本机读取。</li>
+            <li>也支持拖入模型文件夹 / 多个模型；静态托管或非本机访问时回退为浏览器原生选择（Folder handle 权限由浏览器管理）。</li>
+            <li>本机文件夹只记录路径；刷新 / 重启后直接重新扫描，不需要“重新授权”。文件只在本机读取。</li>
             <li>Live2D Cubism Core 与示例模型受 Live2D 许可约束，不随仓库分发；放置方式见 docs/LIVE2D_SETUP.md。</li>
           </ul>
         </details>
@@ -180,9 +181,9 @@
       </div>
       <div class="camera-row">
         <select id="cameraSelect" aria-label="选择摄像头"><option value="">默认摄像头</option></select>
-        <button class="btn ghost small" id="cameraRefresh" type="button">请求 / 刷新</button>
+          <button class="btn ghost small btn-request" id="cameraRefresh" type="button">刷新摄像头</button>
       </div>
-      <p class="mode-tip" id="cameraStatus">首次使用请请求摄像头权限；有多个摄像头时可在这里选择。最小化或被遮挡时仍可后台检测，手保持在摄像头画面内即可控制前台鼠标。</p>
+          <p class="mode-tip" id="cameraStatus">首次使用请点“检测摄像头”授权；有多个摄像头时可在这里选择。最小化或被遮挡时仍可后台检测，手保持在摄像头画面内即可控制前台鼠标。</p>
     </section>
 
     <section class="block">
@@ -302,7 +303,7 @@
         <div class="onboard-camera-head"><span>选择摄像头</span><span id="onboardCameraStatus">未授权</span></div>
         <div class="onboard-camera-row">
           <select id="onboardCameraSelect" aria-label="选择摄像头"><option value="">默认摄像头</option></select>
-          <button class="btn ghost small" id="onboardCameraRefresh" type="button">请求并检测摄像头</button>
+          <button class="btn ghost small btn-request" id="onboardCameraRefresh" type="button">检测摄像头</button>
         </div>
       </div>
       <div class="onboard-actions">
@@ -311,6 +312,35 @@
         <button class="btn" id="startFusion">手势+面部</button>
       </div>
       <div class="onboard-status" id="onboardStatus">首次启动只加载所选功能的模型；Live2D 与粒子库在进入对应页面时按需加载</div>
+    </div>
+  </div>
+
+  <div class="local-folder-modal hidden" id="localFolderModal" role="dialog" aria-modal="true" aria-labelledby="localFolderTitle">
+    <div class="local-folder-card" role="document">
+      <div class="local-folder-head">
+        <div>
+          <div class="eyebrow">LOCAL FOLDER</div>
+          <h3 id="localFolderTitle">选择模型文件夹</h3>
+        </div>
+        <button class="remote-close" id="localFolderClose" type="button" aria-label="关闭" title="关闭">×</button>
+      </div>
+      <p class="local-folder-tip">在应用内选一个总文件夹（里面可以有多个模型子文件夹）；也可以直接把完整路径粘贴到地址栏，例如 <code>E:\Live2D模型</code>。只在本机读取，不上传，不会弹系统原生窗口或权限请求。</p>
+      <div class="local-folder-bar">
+        <button class="btn ghost small" id="localFolderUp" type="button" title="上一级">↑ 上一级</button>
+        <input class="local-folder-path" id="localFolderPath" type="text" placeholder="粘贴文件夹路径，例如 E:\Live2D模型" spellcheck="false" autocomplete="off" />
+        <button class="btn small" id="localFolderGo" type="button">打开</button>
+      </div>
+      <div class="local-folder-shortcuts" id="localFolderShortcuts"></div>
+      <div class="local-folder-list" id="localFolderList" role="listbox" aria-label="子文件夹"></div>
+      <div class="local-folder-error hidden" id="localFolderError" role="alert"></div>
+      <div class="local-folder-foot">
+        <span class="local-folder-info" id="localFolderInfo">选择文件夹后，会扫描里面的全部模型并加入模型库</span>
+        <span class="local-folder-actions">
+          <button class="btn ghost small" id="localFolderNative" type="button" title="改用系统原生文件夹选择窗口">系统选择器</button>
+          <button class="btn ghost small" id="localFolderCancel" type="button">取消</button>
+          <button class="btn primary" id="localFolderChoose" type="button">选择当前文件夹</button>
+        </span>
+      </div>
     </div>
   </div>
 

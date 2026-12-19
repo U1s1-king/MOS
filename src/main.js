@@ -315,7 +315,10 @@ const live2dLibrary = {
   restored: false,
   scrolledKey: '',
   listDirty: false,
+  localApi: null,
 };
+// 应用内本机文件夹浏览器（不弹系统原生权限 / 文件夹窗口）
+const localFolderUI = { open: false, path: '', parent: null, dirs: [], shortcuts: [], loading: false, error: '', truncated: false };
 // Live2D 待机表演（自动待机动作 / 眼神跟随指针 / 随机表情）；默认开启，本机记忆
 let live2dAuto = params.get('live2dAuto') === '0' ? false : (() => {
   try { return localStorage.getItem('mocap.live2dAuto') !== '0'; } catch { return true; }
@@ -526,6 +529,54 @@ function buildUI() {
   // Live2D
   const l2dPick = $('live2dPick');
   if (l2dPick) l2dPick.addEventListener('click', () => { pickLive2DFolder().catch(() => {}); });
+  const localFolderModal = $('localFolderModal');
+  if (localFolderModal) {
+    const closeBtn = $('localFolderClose');
+    if (closeBtn) closeBtn.addEventListener('click', closeLocalFolderModal);
+    const cancelBtn = $('localFolderCancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', closeLocalFolderModal);
+    const upBtn = $('localFolderUp');
+    if (upBtn) upBtn.addEventListener('click', () => {
+      if (localFolderUI.parent) localFolderNavigate(localFolderUI.parent).catch(() => {});
+    });
+    const pathInput = $('localFolderPath');
+    const goBtn = $('localFolderGo');
+    if (goBtn) goBtn.addEventListener('click', () => {
+      if (pathInput) localFolderNavigate(pathInput.value.trim()).catch(() => {});
+    });
+    if (pathInput) pathInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        localFolderNavigate(pathInput.value.trim()).catch(() => {});
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeLocalFolderModal();
+      }
+    });
+    const chooseBtn = $('localFolderChoose');
+    if (chooseBtn) chooseBtn.addEventListener('click', () => { localFolderChoose().catch(() => {}); });
+    const nativeBtn = $('localFolderNative');
+    if (nativeBtn) nativeBtn.addEventListener('click', () => {
+      closeLocalFolderModal();
+      pickLive2DFolderNative().catch(() => {});
+    });
+    const shortcutsEl = $('localFolderShortcuts');
+    if (shortcutsEl) shortcutsEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-local-shortcut]');
+      if (btn) localFolderNavigate(btn.dataset.localShortcut).catch(() => {});
+    });
+    const folderListEl = $('localFolderList');
+    if (folderListEl) folderListEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-local-dir]');
+      if (btn) localFolderNavigate(btn.dataset.localDir).catch(() => {});
+    });
+    localFolderModal.addEventListener('click', (e) => {
+      if (e.target === localFolderModal) closeLocalFolderModal();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && localFolderUI.open) closeLocalFolderModal();
+    });
+  }
   const l2dFolder = $('live2dFolder');
   if (l2dFolder) l2dFolder.addEventListener('change', () => {
     const files = Array.from(l2dFolder.files || []);
@@ -938,8 +989,8 @@ async function ensureFaceTracker() {
  * ============================================================ */
 function cameraErrorText(err) {
   const name = (err && err.name) || '';
-  if (name === 'NotAllowedError' || name === 'SecurityError') return '摄像头权限被拒绝：请在浏览器地址栏或系统隐私设置中允许摄像头，再点“请求 / 刷新”';
-  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return '没有检测到摄像头：请连接摄像头后点“请求 / 刷新”';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return '摄像头权限被拒绝：请在浏览器地址栏或系统隐私设置中允许摄像头，再点“刷新摄像头”';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return '没有检测到摄像头：请连接摄像头后点“刷新摄像头”';
   if (name === 'NotReadableError' || name === 'TrackStartError') return '摄像头被其他程序占用或无法启动：请关闭占用摄像头的程序后重试';
   if (name === 'OverconstrainedError') return '所选摄像头不可用，请重新选择';
   return '摄像头启动失败：' + ((err && err.message) || name || '未知错误');
@@ -975,7 +1026,7 @@ function currentCameraLabel() {
   }
   if (state.cameraId) return '已保存的摄像头';
   if (state.cameraDevices.length) return `摄像头（${state.cameraDevices.length}）`;
-  return state.cameraPermission === 'denied' ? '摄像头被拒绝' : '请求摄像头';
+  return state.cameraPermission === 'denied' ? '摄像头被拒绝' : '检测摄像头';
 }
 
 function updateCameraChip() {
@@ -985,7 +1036,7 @@ function updateCameraChip() {
   const hint = $('cameraStatusHint');
   const label = currentCameraLabel();
   if (text) text.textContent = label;
-  if (chip) chip.title = state.camera ? `当前摄像头：${label}（点击选择 / 切换）` : '选择摄像头 / 请求摄像头权限';
+  if (chip) chip.title = state.camera ? `当前摄像头：${label}（点击选择 / 切换）` : '选择摄像头 / 检测摄像头权限';
   if (dot) {
     const remoteIssue = remoteIsSelected() && (remoteUI.state === REMOTE_CAMERA_STATES.ERROR || remoteUI.state === REMOTE_CAMERA_STATES.DISCONNECTED);
     dot.className = 'camera-chip-dot'
@@ -1029,9 +1080,9 @@ function syncCameraSelects() {
   }
   const isRemote = remoteIsSelected();
   const cameraRefresh = $('cameraRefresh');
-  if (cameraRefresh) cameraRefresh.textContent = isRemote ? '显示配对二维码' : '请求 / 刷新';
+  if (cameraRefresh) cameraRefresh.textContent = isRemote ? '显示配对二维码' : '刷新摄像头';
   const onboardRefresh = $('onboardCameraRefresh');
-  if (onboardRefresh) onboardRefresh.textContent = isRemote ? '显示配对二维码' : '请求并检测摄像头';
+  if (onboardRefresh) onboardRefresh.textContent = isRemote ? '显示配对二维码' : '检测摄像头';
   updateCameraChip();
 }
 
@@ -1596,7 +1647,7 @@ async function applyCameraSelection(deviceId) {
     stream = null;
     stopTrackPump();
     setCameraStatus(cameraErrorText(err), true);
-    setStatus('摄像头切换失败：请重新请求摄像头权限', 'error');
+    setStatus('摄像头切换失败：请重新点“检测摄像头”授权', 'error');
   }
 }
 
@@ -1943,7 +1994,7 @@ async function activateMode(mode) {
 function fallbackToIdle() {
   stopCapture(false);
   setStatus('摄像头不可用，已停止捕捉', 'error');
-  setCameraStatus('摄像头没有启动成功。请检查权限 / 是否被占用，然后点“请求 / 刷新”重试', true);
+    setCameraStatus('摄像头没有启动成功。请检查权限 / 是否被占用，然后点“刷新摄像头”重试', true);
   setOnboardStatus('摄像头没有启动成功。检查权限后重试，或使用 Live2D / 粒子库等功能页。', true);
   onboard.classList.remove('hidden');
 }
@@ -2194,12 +2245,22 @@ function live2dRootId() {
   return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
+// 本机文件夹在模型库里的显示名：取路径末两级（如 “中文目录/01”），完整路径放 title
+function localRootDisplayName(p) {
+  const parts = String(p || '').split(/[\\/]+/).filter(Boolean);
+  if (!parts.length) return '本机文件夹';
+  if (parts.length === 1) return parts[0];
+  const tail = parts.slice(-2).join('/');
+  // 盘符路径（C:\foo）保留盘符语义；只显示末两级即可，完整路径在悬停提示里
+  return tail.replace(/^([A-Za-z]):\//, '$1:/');
+}
+
 function attachLive2DEntries(root, entries) {
   return (entries || []).map((e) => ({
     ...e,
     rootId: root.id,
     key: `${root.id}:${e.modelPath}`,
-    source: root.transient ? 'files' : 'handle',
+    source: root.local ? 'local' : (root.transient ? 'files' : 'handle'),
   }));
 }
 
@@ -2211,6 +2272,10 @@ function applyLive2DScan(root, scan) {
     fileCount: (scan && scan.fileCount) || 0,
   };
   root.scanError = '';
+  if (root.local) {
+    if (scan && scan.token) root.token = scan.token;
+    if (scan && scan.root) root.path = scan.root;
+  }
 }
 
 function live2dAllModels() {
@@ -2238,12 +2303,14 @@ function live2dLibrarySnapshot() {
   return {
     ready: live2dLibrary.ready,
     restored: live2dLibrary.restored,
+    localApi: live2dLibrary.localApi,
     activeKey: live2dLibrary.activeKey,
     loadingKey: live2dLibrary.loadingKey,
     query: live2dLibrary.query,
     count: models.length,
     roots: live2dLibrary.roots.map((r) => ({
       id: r.id, name: r.name, transient: !!r.transient, permission: r.permission,
+      local: !!r.local, path: r.path || '',
       entryCount: r.entries.length, scanError: r.scanError || '',
       scanInfo: r.scanInfo ? {
         errors: (r.scanInfo.errors || []).length,
@@ -2299,21 +2366,27 @@ function renderLive2DLibrary() {
   const statsEl = $('live2dLibStats');
   const all = live2dAllModels();
   const needsAuth = live2dLibrary.roots.some((r) => r.permission !== 'granted');
+  const canLocal = live2dLibrary.localApi === true;
   if (hintEl) {
     hintEl.textContent = needsAuth
       ? '有已保存的文件夹需要重新授权：点文件夹上的“重新连接”，模型列表就会出现。'
       : (live2dLibrary.roots.length
         ? '点模型即可切换；可以继续添加文件夹，或把文件夹 / 多个模型拖进来。'
-        : '支持 moc3（model3.json / *.model3.json）与 moc2（model.json / *.model.json）；模型可以放在总文件夹的任意子文件夹里。');
+        : canLocal
+          ? '点“选择文件夹”打开应用内文件夹窗口，可直接粘贴本机路径；支持 moc3（model3.json）与 moc2（model.json），模型可放在任意子文件夹里。'
+          : '支持 moc3（model3.json / *.model3.json）与 moc2（model.json / *.model.json）；模型可以放在总文件夹的任意子文件夹里。');
     hintEl.classList.toggle('warn', needsAuth);
   }
   const rescanAllBtn = $('live2dRescanAll');
   if (rescanAllBtn) rescanAllBtn.disabled = !live2dLibrary.roots.length;
   rootsEl.innerHTML = live2dLibrary.roots.map((root) => {
     const auth = root.permission !== 'granted';
-    const meta = auth ? '需要重新授权' : (root.entries.length ? `${root.entries.length} 个模型${root.transient ? ' · 本次' : ''}` : '没有找到模型');
-    return `<div class="l2d-root${auth ? ' is-auth' : ''}" data-root-id="${escHtml(root.id)}">
-      <span class="l2d-root-name" title="${escHtml(root.name)}">${escHtml(root.name)}</span>
+    const meta = auth ? '需要重新授权'
+      : (root.local
+        ? (root.entries.length ? `${root.entries.length} 个模型 · 本机` : (root.scanError ? '路径不可用' : '没有找到模型'))
+        : (root.entries.length ? `${root.entries.length} 个模型${root.transient ? ' · 本次' : ''}` : '没有找到模型'));
+    return `<div class="l2d-root${auth ? ' is-auth' : ''}${root.local ? ' is-local' : ''}" data-root-id="${escHtml(root.id)}" title="${escHtml(root.local ? root.path : root.name)}">
+      <span class="l2d-root-name" title="${escHtml(root.local ? root.path : root.name)}">${escHtml(root.name)}</span>
       <span class="l2d-root-meta">${escHtml(meta)}</span>
       <span class="l2d-root-actions">
         ${auth
@@ -2345,7 +2418,9 @@ function renderLive2DLibrary() {
     ? (needsAuth
       ? '点上方文件夹的“重新连接”，授权后会自动列出里面的所有模型。'
       : '换一个包含 model3.json / model.json（含 *.model3.json / *.model.json）的总文件夹；模型可以放在子文件夹里。')
-    : '点上方“选择文件夹”，选一个总文件夹（里面可以有多个模型子文件夹）；会自动列出所有 model3.json / model.json（含 *.model3.json / *.model.json）。也可以把模型文件夹拖进来。'}</span>
+    : (canLocal
+      ? '点上方“选择文件夹”会打开应用内文件夹窗口（不弹系统原生窗口），可直接把路径粘贴到地址栏，例如 `E:\\Live2D模型`；也可以把模型文件夹拖进来。'
+      : '点上方“选择文件夹”，选一个总文件夹（里面可以有多个模型子文件夹）；会自动列出所有 model3.json / model.json（含 *.model3.json / *.model.json）。也可以把模型文件夹拖进来。')}</span>
       <span class="l2d-empty-tip">想先看效果：点“示例 moc3 / 示例 moc2”（需要本机 test/assets/live2d 下有官方示例模型）。</span>
     </div>`;
   } else if (!filtered.length) {
@@ -2389,6 +2464,27 @@ async function ensureLive2DLibrary() {
       }
       live2dLibrary.roots.push(root);
     }
+    // 本机文件夹（应用内选择器）：只记路径，重启后直接重新扫描，不需要任何权限请求
+    try {
+      const avail = await lib.localApiAvailable();
+      live2dLibrary.localApi = !!avail;
+      if (avail) {
+        const savedLocal = lib.loadSavedLocalRoots();
+        for (const item of savedLocal) {
+          const root = {
+            id: item.id || lib.localRootId(item.path),
+            name: localRootDisplayName(item.path) || item.name,
+            path: item.path, handle: null, files: null, transient: false, local: true,
+            permission: 'granted', entries: [], scanInfo: null, scanError: '',
+          };
+          try { applyLive2DScan(root, await lib.localScan(item.path)); }
+          catch (err) { root.scanError = String((err && err.message) || err); }
+          live2dLibrary.roots.push(root);
+        }
+      }
+    } catch {
+      live2dLibrary.localApi = false;
+    }
     live2dLibrary.ready = true;
     renderLive2DLibrary();
     restoreLastLive2DModel().catch(() => {});
@@ -2406,6 +2502,7 @@ async function ensureLive2DLibrary() {
 async function persistLive2DRoots() {
   if (!live2dLib) return;
   try { await live2dLib.saveSavedRoots(live2dLibrary.roots); } catch {}
+  try { live2dLib.saveSavedLocalRoots(live2dLibrary.roots); } catch {}
 }
 
 function saveLastLive2DSelection(key, root) {
@@ -2436,7 +2533,191 @@ async function restoreLastLive2DModel() {
   if (entry) await loadLive2DEntry(entry);
 }
 
+/* ---------- 应用内本机文件夹浏览器（不走系统原生文件夹 / 权限弹窗） ---------- */
+function localFolderRender() {
+  const modal = $('localFolderModal');
+  if (!modal) return;
+  const pathInput = $('localFolderPath');
+  const listEl = $('localFolderList');
+  const shortcutsEl = $('localFolderShortcuts');
+  const infoEl = $('localFolderInfo');
+  const errEl = $('localFolderError');
+  const upBtn = $('localFolderUp');
+  const goBtn = $('localFolderGo');
+  const chooseBtn = $('localFolderChoose');
+  if (pathInput && document.activeElement !== pathInput) pathInput.value = localFolderUI.path || '';
+  if (upBtn) upBtn.disabled = localFolderUI.loading || !localFolderUI.parent;
+  if (goBtn) goBtn.disabled = localFolderUI.loading;
+  if (chooseBtn) chooseBtn.disabled = localFolderUI.loading || !(localFolderUI.path || (pathInput && pathInput.value.trim()));
+  if (shortcutsEl) {
+    shortcutsEl.innerHTML = (localFolderUI.shortcuts || []).map((s) =>
+      `<button class="local-shortcut${s.drive ? ' is-drive' : ''}" type="button" data-local-shortcut="${escHtml(s.path)}" title="${escHtml(s.path)}">${escHtml(s.label)}</button>`).join('');
+  }
+  if (listEl) {
+    if (localFolderUI.loading) {
+      listEl.innerHTML = '<div class="local-folder-empty">正在读取文件夹…</div>';
+    } else if (!localFolderUI.path) {
+      listEl.innerHTML = '<div class="local-folder-empty">从上面的磁盘 / 快捷入口开始，或把完整路径粘贴到地址栏后回车。</div>';
+    } else if (!localFolderUI.dirs.length) {
+      listEl.innerHTML = '<div class="local-folder-empty">这个文件夹下没有可继续展开的子文件夹；可以直接点“选择当前文件夹”。</div>';
+    } else {
+      listEl.innerHTML = localFolderUI.dirs.map((d) =>
+        `<button class="local-folder-dir" type="button" role="option" data-local-dir="${escHtml(d.path)}" title="${escHtml(d.path)}"><span class="local-folder-ico" aria-hidden="true"></span><span class="local-folder-name">${escHtml(d.name)}</span></button>`).join('')
+        + (localFolderUI.truncated ? '<div class="local-folder-empty">子文件夹过多，只显示前 1500 个；可直接粘贴更具体的路径。</div>' : '');
+    }
+  }
+  if (infoEl) {
+    infoEl.textContent = localFolderUI.loading
+      ? '正在读取…'
+      : (localFolderUI.path ? `当前文件夹：${localFolderUI.path}` : '选择文件夹后，会扫描里面的全部模型并加入模型库');
+  }
+  if (errEl) {
+    errEl.textContent = localFolderUI.error || '';
+    errEl.classList.toggle('hidden', !localFolderUI.error);
+  }
+}
+
+async function localFolderNavigate(path) {
+  if (!live2dLib) await ensureLive2DLibrary().catch(() => {});
+  if (!live2dLib) {
+    localFolderUI.loading = false;
+    localFolderUI.error = '本机文件夹服务不可用';
+    localFolderRender();
+    return;
+  }
+  localFolderUI.loading = true;
+  localFolderUI.error = '';
+  localFolderRender();
+  try {
+    const data = await live2dLib.localList(path || '');
+    localFolderUI.path = data.path || '';
+    localFolderUI.parent = data.parent || null;
+    localFolderUI.dirs = data.dirs || [];
+    localFolderUI.shortcuts = data.shortcuts || [];
+    localFolderUI.truncated = !!data.truncated;
+    localFolderUI.loading = false;
+    if (data.path) { try { localStorage.setItem('mocap.live2d.lastFolder', data.path); } catch {} }
+  } catch (err) {
+    localFolderUI.loading = false;
+    localFolderUI.error = String((err && err.message) || err);
+  }
+  localFolderRender();
+}
+
+function openLocalFolderModal(initialPath) {
+  const modal = $('localFolderModal');
+  if (!modal) return;
+  localFolderUI.open = true;
+  localFolderUI.loading = true;
+  localFolderUI.error = '';
+  localFolderUI.dirs = [];
+  localFolderUI.parent = null;
+  let last = '';
+  try { last = localStorage.getItem('mocap.live2d.lastFolder') || ''; } catch {}
+  localFolderUI.path = initialPath || last || '';
+  modal.classList.remove('hidden');
+  localFolderRender();
+  localFolderNavigate(localFolderUI.path).catch(() => {});
+  setTimeout(() => { try { $('localFolderPath')?.focus(); $('localFolderPath')?.select?.(); } catch {} }, 80);
+}
+
+function closeLocalFolderModal() {
+  const modal = $('localFolderModal');
+  if (modal) modal.classList.add('hidden');
+  localFolderUI.open = false;
+  localFolderUI.loading = false;
+}
+
+async function addLocalRoot(rawPath) {
+  await ensureLive2D();
+  const lib = await ensureLive2DLibrary();
+  const input = String(rawPath || '').trim();
+  if (!input) throw new Error('请先选择或粘贴一个文件夹路径');
+  setLive2DStatus(`正在扫描 ${localRootDisplayName(input)} 里的模型…`);
+  let scan;
+  try {
+    scan = await lib.localScan(input);
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    setLive2DStatus(`扫描失败：${msg}`, 'error');
+    throw err;
+  }
+  const rootAbs = scan.root || input;
+  if (!scan.entries.length) {
+    const firstErr = scan.errors && scan.errors[0];
+    const msg = `“${localRootDisplayName(rootAbs)}”里没有找到模型（model3.json / model.json / *.model3.json / *.model.json）${firstErr ? `；${firstErr.path} 解析失败：${firstErr.error}` : ''}`;
+    setLive2DStatus(msg, 'error');
+    const err = new Error(msg);
+    err.code = 'empty';
+    throw err;
+  }
+  const id = lib.localRootId(rootAbs);
+  let root = live2dLibrary.roots.find((r) => r.id === id);
+  let isNew = false;
+  if (!root) {
+    root = {
+      id, name: localRootDisplayName(rootAbs), path: rootAbs, handle: null, files: null,
+      transient: false, local: true, permission: 'granted', entries: [], scanInfo: null, scanError: '',
+    };
+    live2dLibrary.roots.push(root);
+    isNew = true;
+  }
+  root.local = true;
+  root.path = rootAbs;
+  root.name = localRootDisplayName(rootAbs);
+  root.permission = 'granted';
+  root.scanError = '';
+  applyLive2DScan(root, scan);
+  await persistLive2DRoots();
+  renderLive2DLibrary();
+  const n = root.entries.length;
+  const trunc = scan.truncated ? '（文件夹内容过多，只列出前 300 个）' : '';
+  if (!isNew && live2dLibrary.activeKey && root.entries.some((e) => e.key === live2dLibrary.activeKey)) {
+    setLive2DStatus(`已重新扫描“${root.name}”：${n} 个模型${trunc}`, 'ok');
+    return root;
+  }
+  const suffix = n > 1 ? ` · 文件夹共 ${n} 个模型，可在左侧列表切换${trunc}` : trunc;
+  await loadLive2DEntry(root.entries[0], { statusSuffix: suffix });
+  return root;
+}
+
+async function localFolderChoose() {
+  const input = $('localFolderPath');
+  const path = (input && input.value.trim()) || localFolderUI.path;
+  if (!path) {
+    localFolderUI.error = '请先选择一个文件夹，或粘贴文件夹路径';
+    localFolderRender();
+    return;
+  }
+  localFolderUI.loading = true;
+  localFolderUI.error = '';
+  localFolderRender();
+  try {
+    const root = await addLocalRoot(path);
+    if (root) closeLocalFolderModal();
+    else { localFolderUI.loading = false; localFolderRender(); }
+  } catch (err) {
+    localFolderUI.loading = false;
+    localFolderUI.error = String((err && err.message) || err);
+    localFolderRender();
+  }
+}
+
 async function pickLive2DFolder() {
+  await ensureLive2D();
+  await ensureLive2DLibrary().catch(() => {});
+  if (live2dLibrary.localApi === null && live2dLib) {
+    live2dLibrary.localApi = await live2dLib.localApiAvailable().catch(() => false);
+    renderLive2DLibrary();
+  }
+  if (live2dLibrary.localApi) {
+    openLocalFolderModal();
+    return;
+  }
+  return pickLive2DFolderNative();
+}
+
+async function pickLive2DFolderNative() {
   await ensureLive2D();
   const input = $('live2dFolder');
   const picker = window.showDirectoryPicker;
@@ -2568,7 +2849,24 @@ async function loadLive2DEntry(entry, opts = {}) {
   try {
     const mod = await import('./live2d.js');
     let info;
-    if (root.transient) {
+    if (root.local) {
+      const readLocal = async () => {
+        const read = await live2dLib.readModelFilesFromLocal(root.token, entry.modelPath);
+        missing = read.missing || [];
+        return mod.buildModelFromFiles(read.files, { modelPath: entry.modelPath });
+      };
+      try {
+        info = await readLocal();
+      } catch (err) {
+        // 本机服务重启 / token 过期：重新扫描一次后重试
+        if (err && err.code === 'token' && root.path) {
+          applyLive2DScan(root, await live2dLib.localScan(root.path));
+          info = await readLocal();
+        } else {
+          throw err;
+        }
+      }
+    } else if (root.transient) {
       info = await mod.buildModelFromFiles(root.files || [], { modelPath: entry.modelPath });
     } else {
       const read = await live2dLib.readModelFilesFromHandle(root.handle, entry);
@@ -2621,7 +2919,9 @@ async function rescanLive2DRoot(root, opts = {}) {
   if (!opts.silent) setLive2DStatus(`正在重新扫描“${root.name}”…`);
   let scan;
   try {
-    scan = root.transient ? await lib.scanFileList(root.files || []) : await lib.scanDirectoryHandle(root.handle);
+    scan = root.local
+      ? await lib.localScan(root.path)
+      : (root.transient ? await lib.scanFileList(root.files || []) : await lib.scanDirectoryHandle(root.handle));
   } catch (err) {
     root.scanError = String((err && err.message) || err);
     if (!opts.silent) setLive2DStatus(`扫描“${root.name}”失败：${root.scanError}`, 'error');
@@ -5071,6 +5371,19 @@ window.__demo = {
       },
       rescanAll: () => rescanAllLive2DRoots(),
       pick: () => pickLive2DFolder(),
+      openLocal: (path) => { openLocalFolderModal(path); },
+      closeLocal: () => closeLocalFolderModal(),
+      localState: () => ({
+        open: localFolderUI.open,
+        path: localFolderUI.path,
+        parent: localFolderUI.parent,
+        dirs: localFolderUI.dirs.map((d) => ({ name: d.name, path: d.path })),
+        shortcuts: localFolderUI.shortcuts.map((s) => ({ label: s.label, path: s.path, drive: !!s.drive })),
+        loading: localFolderUI.loading,
+        error: localFolderUI.error,
+        available: live2dLibrary.localApi,
+      }),
+      addLocalPath: (path) => addLocalRoot(path),
       restore: () => restoreLastLive2DModel(),
     };
   },
@@ -5135,6 +5448,19 @@ requestAnimationFrame((t) => {
 if (params.get('autostart') === '1') {
   if (state.mode === IDLE_MODE) stopCapture(true);
   else startCamera(state.mode).catch(() => fallbackToIdle());
+}
+
+// 启动时自动检测摄像头设备；WebView2 桌面壳已自动允许摄像头权限，空闲启动也自动探测一次，
+// 不再需要用户先点“检测摄像头”。浏览器直接打开时只枚举设备，不主动弹权限请求。
+{
+  const webview2Host = !!(window.chrome && window.chrome.webview);
+  if (params.get('desktop') === '1' && webview2Host) {
+    setTimeout(() => {
+      if (!state.camera && state.cameraPermission !== 'granted') requestCameraPermission().catch(() => {});
+    }, 2200);
+  } else {
+    refreshCameraDevices().catch(() => {});
+  }
 }
 
 // 离开页面 / 关闭窗口时释放粒子库资源（正常切页也会在 applyPage 中销毁）

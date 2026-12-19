@@ -1,7 +1,7 @@
 """无边框桌面外壳（Windows / WebView2，基于 pywebview）。
 
 用法：npm run desktop  /  start-global.bat
-负责：补齐本地服务与本地桥、创建无边框窗口、自动授权摄像头、窗口控制 IPC。
+负责：补齐本地服务与本地桥、创建无边框窗口、自动授权摄像头 / 麦克风 / 本地文件夹读取、窗口控制 IPC。
 """
 import ctypes
 import json
@@ -178,7 +178,12 @@ def set_window_icon():
 
 
 def install_permission_patch():
-    """让 WebView2 自动允许本应用的摄像头 / 麦克风（页面内仍有请求与设备选择）。"""
+    """让 WebView2 自动允许本应用的摄像头 / 麦克风 / 自动播放 / 本地文件夹读取。
+
+    桌面应用自己就是本机服务的前端：摄像头权限在页面内仍需点开启捕捉，
+    Live2D 模型库的文件夹权限直接放行，避免恢复模型库时再弹系统/浏览器权限请求。
+    FileReadWrite 只在较新的 WebView2 里存在，用 getattr 兼容旧运行时。
+    """
     import webview.platforms.edgechromium as ec
     from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind, CoreWebView2PermissionState
 
@@ -188,8 +193,13 @@ def install_permission_patch():
     def patched(self, sender, args):
         try:
             core = sender.CoreWebView2
-            allowed = (CoreWebView2PermissionKind.Camera, CoreWebView2PermissionKind.Microphone,
-                       CoreWebView2PermissionKind.Autoplay)
+            allowed = [CoreWebView2PermissionKind.Camera, CoreWebView2PermissionKind.Microphone,
+                       CoreWebView2PermissionKind.Autoplay]
+            for name in ('FileReadWrite',):
+                kind = getattr(CoreWebView2PermissionKind, name, None)
+                if kind is not None:
+                    allowed.append(kind)
+            allowed = tuple(set(allowed))
 
             def on_permission(_s, e):
                 try:

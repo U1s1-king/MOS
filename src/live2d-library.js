@@ -417,3 +417,92 @@ export async function sameHandle(a, b) {
   } catch {}
   return false;
 }
+
+// ---------- 本机文件夹 API（应用内文件夹浏览器；只在本机 server.mjs 存在时可用） ----------
+async function localPost(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+    cache: 'no-store',
+  });
+  let data = null;
+  try { data = await res.json(); } catch {}
+  if (!res.ok || !data || data.ok === false) {
+    const err = new Error((data && data.error) || `请求失败（${res.status}）`);
+    err.code = data && data.code;
+    throw err;
+  }
+  return data;
+}
+
+// 探测本机 API 是否可用（桌面应用 / npm start 时可用；静态托管或局域网访问不可用）
+export async function localApiAvailable() {
+  try {
+    const data = await localPost('/api/local/live2d/list', {});
+    return !!(data && data.ok && Array.isArray(data.roots));
+  } catch {
+    return false;
+  }
+}
+
+export async function localList(dirPath) {
+  return localPost('/api/local/live2d/list', { path: dirPath || '' });
+}
+
+export async function localScan(dirPath) {
+  return localPost('/api/local/live2d/scan', { path: dirPath });
+}
+
+export async function readModelFilesFromLocal(token, modelPath) {
+  const info = await localPost('/api/local/live2d/files', { token, modelPath });
+  const files = [];
+  const missing = Array.isArray(info.missing) ? info.missing.slice() : [];
+  const loaded = await Promise.all((info.files || []).map(async (f) => {
+    try {
+      const res = await fetch(`/api/local/live2d/file?token=${encodeURIComponent(token)}&rel=${encodeURIComponent(f.rel)}`, { cache: 'no-store' });
+      if (!res.ok) { missing.push(f.rel); return null; }
+      const blob = await res.blob();
+      const name = basename(f.rel);
+      const file = new File([blob], name, { type: blob.type || res.headers.get('content-type') || 'application/octet-stream' });
+      try { Object.defineProperty(file, 'webkitRelativePath', { value: f.rel, configurable: true }); } catch {}
+      return file;
+    } catch {
+      missing.push(f.rel);
+      return null;
+    }
+  }));
+  for (const f of loaded) if (f) files.push(f);
+  return { files, modelPath: info.modelPath, missing, name: info.name };
+}
+
+export function localRootId(p) {
+  const s = String(p || '').toLowerCase();
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return 'local-' + h.toString(36);
+}
+
+const LOCAL_ROOTS_KEY = 'mocap.live2d.localRoots';
+
+export function loadSavedLocalRoots() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LOCAL_ROOTS_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((r) => r && typeof r.path === 'string' && r.path).map((r) => ({
+      id: String(r.id || localRootId(r.path)), path: String(r.path), name: String(r.name || basename(r.path) || '模型文件夹'),
+    }));
+  } catch { return []; }
+}
+
+export function saveSavedLocalRoots(roots) {
+  try {
+    const list = Array.from(roots || [])
+      .filter((r) => r && r.local && r.path && !r.transient)
+      .map((r) => ({ id: String(r.id || localRootId(r.path)), path: String(r.path), name: String(r.name || basename(r.path) || '模型文件夹') }));
+    localStorage.setItem(LOCAL_ROOTS_KEY, JSON.stringify(list));
+  } catch {}
+}

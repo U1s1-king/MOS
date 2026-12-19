@@ -49,7 +49,9 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   纯 Node 单元覆盖总文件夹递归扫描 / 跳过目录 / 坏 JSON / 按模型引用收集文件（含跨目录音效）/ 目录句柄读取，
   浏览器 E2E 覆盖一个文件夹列出全部模型、切换 / 搜索 / 移除、模拟 `showDirectoryPicker` 走目录句柄加载、
   重复选择去重、IndexedDB 文件夹恢复与空文件夹状态、示例自动恢复和显式参数优先；另覆盖裸
-  `model.json` 识别、中文 / 空格路径 ASCII 重映射，以及无命中区域 / 无 tap 动作模型的点击兜底；两者需要
+  `model.json` 识别、中文 / 空格路径 ASCII 重映射，以及无命中区域 / 无 tap 动作模型的点击兜底；还覆盖
+  应用内文件夹浏览器（粘贴路径 / 进子目录 / 返回 / 错误路径 / 选择当前文件夹 / 刷新后按路径恢复）与本机 API
+  （列目录 / 扫描 / token 读文件 / 越界拒绝）；两者需要
   `test/assets/live2d/{haru,shizuku}`，私有模型不在测试中引用）
 - 输出 / 服务：`output.mjs`、`cache.mjs`、`bridge-auto.mjs`、`bridge-gestures.mjs`
 - 全局指向 / 悬浮圆环：`global-pointer.mjs`（`preset=system` + `overlay=1` + `bridgeDry=1` 驱动系统指向状态机，

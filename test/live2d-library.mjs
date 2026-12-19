@@ -18,6 +18,7 @@ import {
   scanFileList,
 } from '../src/live2d-library.js';
 import { buildModelFromFiles, buildQuickReactions, friendlyMotionLabel, pickReaction } from '../src/live2d.js';
+import { createLive2DLocal } from '../src/live2d-local.js';
 
 // Live2D 模型库回归：
 // A. 纯 Node 单元：文件夹递归扫描（moc3 + moc2 混在一个总文件夹）、跳过隐藏/依赖目录、
@@ -324,6 +325,40 @@ assert.equal(pickReaction(['Body'], bareGroups).group, 'bye01', '无 tap 动作�
 assert.equal(pickReaction([], ['angry01', 'idle01']).group, 'angry01', '没有命中区域时用第一个非待机动作兜底');
 assert.equal(pickReaction(['head'], ['flick_head', 'smile01']).group, 'flick_head', '有摸头动作时仍优先摸头');
 
+// 本机文件夹 API（应用内选择器后端）：列目录 / 扫描 / 文件清单 / token 读取 / 越界与坏 token 拒绝
+const localTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-local-unit-'));
+const localDir = path.join(localTmp, '中文目录', '01');
+fs.mkdirSync(path.join(localDir, 'data'), { recursive: true });
+fs.writeFileSync(path.join(localDir, 'model.json'), JSON.stringify({
+  model: 'data/model.moc', textures: ['data/t.png'],
+  motions: { idle01: [{ file: 'data/i.mtn' }] }, expressions: [{ name: 'a', file: 'data/a.exp.json' }],
+}));
+for (const [rel, text] of [['data/model.moc', 'MOC'], ['data/t.png', 'PNG'], ['data/i.mtn', 'MTN'], ['data/a.exp.json', '{}']]) {
+  fs.writeFileSync(path.join(localDir, rel), text);
+}
+const localApi = createLive2DLocal({ projectRoot: process.cwd() });
+const lRoots = await localApi.list('');
+assert.ok(lRoots.ok && lRoots.roots.some((r) => r.drive) && lRoots.roots.some((r) => r.label === '项目目录'), '应列出磁盘与项目目录快捷入口');
+const lList = await localApi.list(path.join(localTmp, '中文目录'));
+assert.ok(lList.ok && lList.dirs.some((d) => d.name === '01'));
+const lScan = await localApi.scan(path.join(localTmp, '中文目录'));
+assert.ok(lScan.ok && lScan.token && lScan.entries.length === 1);
+assert.equal(lScan.entries[0].modelPath, '01/model.json');
+assert.equal(lScan.entries[0].name, '01');
+assert.equal(lScan.entries[0].kind, 2);
+const lmf = await localApi.modelFiles(lScan.token, lScan.entries[0].modelPath);
+assert.ok(lmf.ok && lmf.files.length === 5 && lmf.missing.length === 0, JSON.stringify(lmf));
+const lf = await localApi.fileFor(lScan.token, '01/data/model.moc');
+assert.ok(lf.ok && lf.size === 3);
+assert.equal((await localApi.fileFor(lScan.token, '../outside.txt')).ok, false, '越界文件必须拒绝');
+assert.equal((await localApi.fileFor('bad-token', '01/model.json')).ok, false, '坏 token 必须拒绝');
+const lEmptyDir = path.join(localTmp, 'empty');
+fs.mkdirSync(lEmptyDir);
+const lEmpty = await localApi.scan(lEmptyDir);
+assert.ok(lEmpty.ok && lEmpty.entries.length === 0);
+assert.equal((await localApi.scan(path.join(localTmp, 'no-such-dir'))).ok, false);
+fs.rmSync(localTmp, { recursive: true, force: true });
+
 // Node 下没有 IndexedDB 时应安全降级，不抛错
 assert.deepEqual(await loadSavedRoots(), []);
 assert.equal(await saveSavedRoots([{ id: 'x', name: 'x', handle: {} }]), false);
@@ -360,6 +395,12 @@ const cards = () => page.evaluate(() => Array.from(document.querySelectorAll('#l
 async function clickCard(key) {
   await page.evaluate((k) => { const el = [...document.querySelectorAll('#live2dModelList .l2d-model')].find((e) => e.dataset.modelKey === k); el?.click(); }, key);
 }
+async function openNativePickerMock() {
+  // 默认点“选择文件夹”打开应用内文件夹浏览器；点其中的“系统选择器”走原生（测试里用 mock 句柄）
+  await page.click('#live2dPick');
+  await page.waitForFunction(() => window.__demo.live2dLibrary.localState().open === true, { timeout: 15000 });
+  await page.click('#localFolderNative');
+}
 
 // 1) 空状态：引导清楚、未加载模型时不显示互动控件
 await openPage();
@@ -381,6 +422,33 @@ assert.ok(emptyInfo.empty.includes('选择文件夹') && emptyInfo.empty.include
 assert.ok(emptyInfo.status.includes('就绪'), `空状态应提示引擎就绪：${emptyInfo.status}`);
 assert.equal(emptyInfo.controlsHidden, true, '没有模型时应隐藏动作 / 表情控件');
 assert.equal(emptyInfo.rescanDisabled, true, '没有文件夹时重新扫描应禁用');
+// 应用内文件夹浏览器：默认不弹系统原生窗口；有关键入口、可取消
+await page.click('#live2dPick');
+await page.waitForFunction(() => {
+  const s = window.__demo.live2dLibrary.localState();
+  return s.open === true && !s.loading;
+}, { timeout: 15000 });
+const modal0 = await page.evaluate(() => {
+  const s = window.__demo.live2dLibrary.localState();
+  const el = document.getElementById('localFolderModal');
+  return {
+    open: s.open, title: document.getElementById('localFolderTitle')?.textContent || '',
+    shortcuts: s.shortcuts.map((x) => x.label),
+    chooseDisabled: document.getElementById('localFolderChoose').disabled,
+    modalVisible: !el.classList.contains('hidden'),
+    tip: el.querySelector('.local-folder-tip')?.textContent || '',
+    nativeBtn: !!document.getElementById('localFolderNative'),
+  };
+});
+assert.equal(modal0.open, true);
+assert.equal(modal0.modalVisible, true);
+assert.ok(modal0.title.includes('模型文件夹'), modal0.title);
+assert.ok(modal0.shortcuts.length >= 2 && modal0.shortcuts.some((s) => s.includes('项目目录')), JSON.stringify(modal0.shortcuts));
+assert.equal(modal0.chooseDisabled, true, '还没选到文件夹时“选择当前文件夹”应禁用');
+assert.equal(modal0.nativeBtn, true, '应保留“系统选择器”回退');
+await page.click('#localFolderCancel');
+await sleep(150);
+assert.equal(await page.evaluate(() => document.getElementById('localFolderModal').classList.contains('hidden')), true);
 
 // 2) 模拟拖入 / 回退 FileList：一个总路径下同时有 Haru(moc3) 与 Shizuku(moc2)
 const added = await page.evaluate(async (list) => {
@@ -514,7 +582,7 @@ await page.evaluate(async (list) => {
   window.__mockRoot = root;
   window.showDirectoryPicker = async () => root;
 }, allFiles);
-await page.click('#live2dPick');
+await openNativePickerMock();
 await page.waitForFunction(() => {
   const s = window.__demo.live2dLibrary.snapshot();
   return s.roots.length === 2 && s.roots.some((r) => r.name === 'My Models' && r.entryCount === 2 && !r.transient);
@@ -546,7 +614,7 @@ assert.ok((await page.evaluate(() => document.getElementById('live2dStatus').tex
 
 // 6) 同一个文件夹再选一次：去重、不重复添加；当前模型保持
 const beforeDup = await snap();
-await page.click('#live2dPick');
+await openNativePickerMock();
 await sleep(700);
 const afterDup = await snap();
 assert.equal(afterDup.roots.length, 2, '同一文件夹重复选择不应新增根');
@@ -637,7 +705,7 @@ await page.evaluate(async (list) => {
   }
   window.showDirectoryPicker = async () => mk(tree, '测试库');
 }, cjkPack);
-await page.click('#live2dPick');
+await openNativePickerMock();
 await page.waitForFunction(() => {
   const s = window.__demo.live2dLibrary.snapshot();
   const root = s.roots.find((r) => r.name === '测试库');
@@ -675,6 +743,132 @@ await page.evaluate((id) => {
 }, bareRoot.id);
 await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.length === 0, { timeout: 15000 });
 await sleep(200);
+
+// 8.6) 应用内文件夹浏览器（本机 API）：不弹系统原生窗口 / 权限请求；粘贴路径 → 进子目录 → 返回 → 选择当前文件夹
+// 临时模型库放在系统临时目录：haru/（moc3）+ 中文/01/model.json（moc2，裸 model.json），完整覆盖中文路径。
+const tempLocal = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-l2-local-'));
+fs.cpSync(HARU_DIR, path.join(tempLocal, 'haru'), { recursive: true });
+const tempCjk = path.join(tempLocal, '中文', '01');
+fs.mkdirSync(tempCjk, { recursive: true });
+for (const e of fs.readdirSync(SHIZUKU_DIR, { withFileTypes: true })) {
+  const src = path.join(SHIZUKU_DIR, e.name);
+  const name = e.name === 'shizuku.model.json' ? 'model.json' : e.name;
+  if (e.isDirectory()) fs.cpSync(src, path.join(tempCjk, name), { recursive: true });
+  else fs.copyFileSync(src, path.join(tempCjk, name));
+}
+await page.click('#live2dPick');
+await page.waitForFunction(() => {
+  const s = window.__demo.live2dLibrary.localState();
+  return s.open === true && !s.loading && s.shortcuts.length > 0;
+}, { timeout: 15000 });
+const localOpen = await page.evaluate(() => {
+  const s = window.__demo.live2dLibrary.localState();
+  return { shortcuts: s.shortcuts.map((x) => x.label), nativeBtn: !!document.getElementById('localFolderNative') };
+});
+assert.ok(localOpen.shortcuts.some((s) => s.includes('项目目录')) || localOpen.shortcuts.some((s) => s.includes('盘')), `应有磁盘 / 快捷入口：${JSON.stringify(localOpen.shortcuts)}`);
+assert.equal(localOpen.nativeBtn, true);
+await page.evaluate((p) => {
+  const el = document.getElementById('localFolderPath');
+  el.value = p;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}, tempLocal);
+await page.click('#localFolderGo');
+await page.waitForFunction((p) => {
+  const s = window.__demo.live2dLibrary.localState();
+  return s.path === p && !s.loading && s.dirs.some((d) => d.name === '中文') && s.dirs.some((d) => d.name === 'haru');
+}, { timeout: 15000 }, tempLocal);
+// 点进“中文”子目录 → 看到 01 → 返回上级
+const entered = await page.evaluate(() => {
+  const b = [...document.querySelectorAll('#localFolderList .local-folder-dir')].find((e) => e.querySelector('.local-folder-name')?.textContent === '中文');
+  if (!b) return false;
+  b.click();
+  return true;
+});
+assert.equal(entered, true, '应能点进“中文”子目录');
+await page.waitForFunction(() => {
+  const s = window.__demo.live2dLibrary.localState();
+  return s.path.endsWith('中文') && s.dirs.some((d) => d.name === '01');
+}, { timeout: 10000 });
+await page.click('#localFolderUp');
+await page.waitForFunction((p) => {
+  const s = window.__demo.live2dLibrary.localState();
+  return s.path === p && s.dirs.some((d) => d.name === '中文');
+}, { timeout: 10000 }, tempLocal);
+// 随便粘贴一个不存在的路径：在应用内提示错误，不弹原生弹窗
+await page.evaluate(() => {
+  const el = document.getElementById('localFolderPath');
+  el.value = 'Z:\\no-such-folder-for-mos-test';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.click('#localFolderGo');
+await page.waitForFunction(() => {
+  const e = document.getElementById('localFolderError');
+  return e && !e.classList.contains('hidden') && e.textContent.trim().length > 0;
+}, { timeout: 10000 });
+assert.equal(await page.evaluate(() => document.getElementById('localFolderModal').classList.contains('hidden')), false, '路径错误时模态框应保持打开');
+// 改回正确路径并选择当前文件夹
+await page.evaluate((p) => {
+  const el = document.getElementById('localFolderPath');
+  el.value = p;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}, tempLocal);
+await page.click('#localFolderChoose');
+await page.waitForFunction((p) => {
+  const s = window.__demo.live2dLibrary.snapshot();
+  return s.roots.some((r) => r.local && r.path === p && r.entryCount === 2)
+    && window.__demo.live2d.loaded === true && window.__demo.live2d.instance?.kind === 4
+    && document.getElementById('localFolderModal').classList.contains('hidden');
+}, { timeout: 60000 }, tempLocal);
+await sleep(500);
+let s6 = await snap();
+const localRoot = s6.roots.find((r) => r.local && r.path === tempLocal);
+assert.ok(localRoot, '本机文件夹应加入模型库并记住路径');
+assert.equal(localRoot.permission, 'granted');
+assert.equal(localRoot.entryCount, 2);
+assert.equal(s6.models.filter((m) => m.rootId === localRoot.id).length, 2);
+const localNames = s6.models.filter((m) => m.rootId === localRoot.id).map((m) => m.name);
+assert.ok(localNames.includes('01') && localNames.includes('haru_greeter_t03'), JSON.stringify(localNames));
+assert.equal(await page.evaluate(() => window.__demo.live2d.instance?.modelName), 'haru_greeter_t03');
+// 切到中文路径下的裸 model.json（moc2）
+const localCjk = s6.models.find((m) => m.rootId === localRoot.id && m.name === '01');
+await clickCard(localCjk.key);
+await page.waitForFunction('window.__demo.live2d.loaded === true && window.__demo.live2d.instance?.kind === 2 && window.__demo.live2d.instance?.modelName === "01"', { timeout: 60000 });
+await sleep(500);
+assert.ok((await page.evaluate(() => document.getElementById('live2dStatus').textContent)).includes('已加载 01'));
+assert.equal(await page.evaluate(() => document.querySelectorAll('#live2dExprs .btn').length), 4);
+assert.equal(await page.evaluate(() => document.querySelectorAll('#live2dQuick .btn').length), 5);
+// 刷新：本机文件夹按路径自动恢复（不用重新授权 / 不再弹原生窗口），上次模型 01 自动加载
+await openPage();
+await page.waitForFunction((p) => {
+  const s = window.__demo.live2dLibrary.snapshot();
+  return s.roots.some((r) => r.local && r.path === p && r.entryCount === 2);
+}, { timeout: 30000 }, tempLocal);
+await page.waitForFunction(() => window.__demo.live2d.loaded === true && window.__demo.live2d.instance?.kind === 2 && window.__demo.live2d.instance?.modelName === '01', { timeout: 60000 });
+await sleep(400);
+const afterLocalReload = await page.evaluate(() => ({
+  snap: window.__demo.live2dLibrary.snapshot(),
+  modalHidden: document.getElementById('localFolderModal').classList.contains('hidden'),
+  model: window.__demo.live2d.instance?.modelName,
+  kind: window.__demo.live2d.instance?.kind,
+  active: window.__demo.live2d.activeKey,
+}));
+const reloadedLocalRoot = afterLocalReload.snap.roots.find((r) => r.local && r.path === tempLocal);
+assert.ok(reloadedLocalRoot && reloadedLocalRoot.entryCount === 2, '刷新后本机文件夹应自动恢复');
+assert.equal(reloadedLocalRoot.permission, 'granted');
+assert.equal(reloadedLocalRoot.id, localRoot.id, '本机文件夹 id 应按路径稳定');
+assert.equal(afterLocalReload.modalHidden, true);
+assert.equal(afterLocalReload.model, '01');
+assert.equal(afterLocalReload.kind, 2);
+assert.ok(afterLocalReload.active.startsWith(localRoot.id + ':'));
+// 移除本机文件夹；路径记录也应清掉
+await page.evaluate((id) => {
+  const row = document.querySelector(`#live2dRoots [data-root-id="${id}"]`);
+  row?.querySelector('[data-root-action="remove"]')?.click();
+}, localRoot.id);
+await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.length === 0, { timeout: 15000 });
+await sleep(200);
+assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('mocap.live2d.localRoots') || '[]')), []);
+fs.rmSync(tempLocal, { recursive: true, force: true });
 
 // 9) 上次加载的示例自动恢复；显式 ?live2d= 参数优先
 await page.evaluate(() => window.__demo.loadLive2DDemo('moc3'));

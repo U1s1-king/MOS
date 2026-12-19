@@ -30,7 +30,7 @@ assert.equal(initial.refresh, true);
 assert.ok(initial.chip.length > 0);
 assert.equal(initial.windowControlsHidden, true);
 
-// 点击“请求并检测摄像头”：授权 + 枚举 + 填充选择器
+// 点击“检测摄像头”：授权 + 枚举 + 填充选择器
 await page.click('#onboardCameraRefresh');
 await page.waitForFunction("document.getElementById('onboardCameraStatus').textContent.includes('已授权') || document.getElementById('onboardCameraStatus').textContent.includes('已发现')", { timeout: 12000 });
 const afterRequest = await page.evaluate(() => ({
@@ -69,7 +69,7 @@ assert.equal(afterStart.panelValue, deviceOption.value);
 assert.ok(afterStart.chip.length > 0);
 await page.screenshot({ path: 'test/shots/103-camera.png' });
 
-// 捕捉中点击“请求 / 刷新”不应打断当前流
+// 捕捉中点击“刷新摄像头”不应打断当前流
 await page.click('#cameraRefresh');
 await sleep(600);
 const afterRefresh = await page.evaluate(() => ({ cam: !!document.getElementById('cam').srcObject, status: document.getElementById('cameraStatus').textContent }));

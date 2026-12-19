@@ -11,10 +11,12 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import selfsigned from 'selfsigned';
 import QRCode from 'qrcode';
+import { createLive2DLocal } from './src/live2d-local.js';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || '127.0.0.1';
+const localLive2D = createLive2DLocal({ projectRoot: root });
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -877,6 +879,80 @@ async function serveStatic(req, res, url) {
   res.end(data);
 }
 
+/* ---------------- 本机 Live2D 模型文件夹（应用内选择器，不走系统原生弹窗） ---------------- */
+
+function isLoopbackRequest(req) {
+  const addr = normalizeRemoteAddress(req.socket && req.socket.remoteAddress);
+  return addr === '127.0.0.1' || addr === '::1' || addr === 'localhost';
+}
+
+async function readLocalJson(req, maxBytes = 64 * 1024) {
+  let raw = '';
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > maxBytes) throw new Error('too_large');
+  }
+  return raw ? JSON.parse(raw) : {};
+}
+
+async function handleLocalLive2D(req, res, url) {
+  // 只允许本机回环访问；不返回 CORS 头，局域网 / 其它网页读不到结果。
+  if (!isLoopbackRequest(req)) {
+    sendJsonResponse(res, 403, { ok: false, error: '仅允许本机访问' });
+    return;
+  }
+  const crossSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (crossSite === 'cross-site') {
+    sendJsonResponse(res, 403, { ok: false, error: '仅允许同源页面访问' });
+    return;
+  }
+  const sub = url.pathname.slice('/api/local/live2d/'.length);
+  if (sub === 'list') {
+    if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
+    let body;
+    try { body = await readLocalJson(req); } catch { return sendJsonResponse(res, 400, { ok: false, error: '请求格式错误' }); }
+    const result = await localLive2D.list(body && body.path);
+    // 逻辑错误（路径不存在等）走 200 + ok:false，避免浏览器控制台刷 “Failed to load resource”
+    sendJsonResponse(res, 200, result);
+    return;
+  }
+  if (sub === 'scan') {
+    if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
+    let body;
+    try { body = await readLocalJson(req); } catch { return sendJsonResponse(res, 400, { ok: false, error: '请求格式错误' }); }
+    const result = await localLive2D.scan(body && body.path);
+    sendJsonResponse(res, 200, result);
+    return;
+  }
+  if (sub === 'files') {
+    if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
+    let body;
+    try { body = await readLocalJson(req, 16 * 1024); } catch { return sendJsonResponse(res, 400, { ok: false, error: '请求格式错误' }); }
+    const result = await localLive2D.modelFiles(body && body.token, body && body.modelPath);
+    sendJsonResponse(res, 200, result);
+    return;
+  }
+  if (sub === 'file') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET');
+    const result = await localLive2D.fileFor(url.searchParams.get('token'), url.searchParams.get('rel'));
+    if (!result.ok) {
+      sendJsonResponse(res, result.code === 'token' ? 403 : 404, result);
+      return;
+    }
+    try {
+      res.writeHead(200, {
+        'Content-Type': result.mime,
+        'Content-Length': result.size,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(req.method === 'HEAD' ? undefined : result.data);
+    } catch {}
+    return;
+  }
+  sendJsonResponse(res, 404, { ok: false, error: 'not_found' });
+}
+
 async function handleHttpRequest(req, res) {
   let url;
   try {
@@ -885,6 +961,7 @@ async function handleHttpRequest(req, res) {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }).end('400 Bad Request');
     return;
   }
+  if (url.pathname.startsWith('/api/local/live2d/')) return handleLocalLive2D(req, res, url);
   if (url.pathname === '/remote-info') return handleRemoteInfo(req, res);
   if (url.pathname === '/remote-pair') return handleRemotePair(req, res);
   if (url.pathname === '/remote-qr') return handleRemoteQr(req, res, url);
