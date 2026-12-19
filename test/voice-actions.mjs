@@ -186,7 +186,7 @@ const isAck = (action) => (m) => m && m.type === 'ack' && m.action === action;
 const isVoice = (event) => (m) => m && m.type === 'voice' && m.event === event;
 
 const LAUNCH_TARGETS = ['browser', 'edge', 'chrome', 'notepad', 'calculator', 'explorer', 'settings', 'camera', 'terminal', 'paint', 'vscode'];
-const VOICE_KEYS = ['backspace', 'delete', 'copy', 'paste', 'cut', 'undo', 'selectAll', 'save', 'closeWindow', 'tab', 'up', 'down'];
+const VOICE_KEYS = ['backspace', 'delete', 'copy', 'paste', 'cut', 'undo', 'selectAll', 'save', 'closeWindow', 'maximizeWindow', 'minimizeWindow', 'restoreWindow', 'tab', 'up', 'down'];
 const LEGACY_KEYS = ['prev', 'next', 'appPrev', 'appNext', 'ctrlTabPrev', 'ctrlTab', 'pgup', 'pgdn', 'esc', 'space', 'enter', 'full'];
 
 let failed = false;
@@ -294,6 +294,38 @@ try {
     ack = await client.request({ type: 'system', action: 'media', command, dryRun: true }, isAck('system-media'), `system-media invalid ${JSON.stringify(command)} ack`);
     assert.equal(ack.ok, false, `invalid media command must be rejected: ${JSON.stringify(command)}`);
   }
+  // 新增：任意开始菜单应用（launchApp）/ 固定站点（openSite）/ 截图 / 找文件
+  for (const appName of ['微信', '计算器', 'QQ音乐', 'Google Chrome']) {
+    ack = await client.request({ type: 'system', action: 'launchApp', app: appName, dryRun: true }, isAck('system-launchApp'), `system-launchApp ${appName} ack`);
+    assert.equal(ack.ok, true, `launchApp ${appName} should be accepted: ${JSON.stringify(ack)}`);
+    assert.equal(ack.dryRun, true);
+  }
+  for (const appName of ['', '   ', 'a'.repeat(49), '../evil', 'a/b', 'a;calc.exe', 'C:\\Windows\\cmd.exe', 42, null]) {
+    ack = await client.request({ type: 'system', action: 'launchApp', app: appName, dryRun: true }, isAck('system-launchApp'), `system-launchApp invalid ${JSON.stringify(appName)} ack`);
+    assert.equal(ack.ok, false, `launchApp invalid app ${JSON.stringify(appName)} must be rejected: ${JSON.stringify(ack)}`);
+  }
+  for (const site of ['bilibili', 'baidu', 'github', 'translate']) {
+    ack = await client.request({ type: 'system', action: 'openSite', site, dryRun: true }, isAck('system-openSite'), `system-openSite ${site} ack`);
+    assert.equal(ack.ok, true, `openSite ${site} should be accepted: ${JSON.stringify(ack)}`);
+    assert.equal(ack.dryRun, true);
+  }
+  for (const site of ['', 'evil.com', 'https://example.com', 'javascript:alert(1)', 42]) {
+    ack = await client.request({ type: 'system', action: 'openSite', site, dryRun: true }, isAck('system-openSite'), `system-openSite invalid ${JSON.stringify(site)} ack`);
+    assert.equal(ack.ok, false, `openSite invalid ${JSON.stringify(site)} must be rejected: ${JSON.stringify(ack)}`);
+  }
+  for (const action of ['screenshot', 'fileSearch', 'launchApp', 'openSite']) {
+    if (action === 'screenshot') {
+      ack = await client.request({ type: 'system', action, dryRun: true }, isAck('system-' + action), `system-${action} ack`);
+      assert.equal(ack.ok, true, `system ${action}: ${JSON.stringify(ack)}`);
+      assert.equal(ack.dryRun, true);
+    }
+  }
+  ack = await client.request({ type: 'system', action: 'fileSearch', query: '预算表', dryRun: true }, isAck('system-fileSearch'), 'system-fileSearch ack');
+  assert.equal(ack.ok, true);
+  for (const query of ['', '   ', 'x'.repeat(121), 42, null]) {
+    ack = await client.request({ type: 'system', action: 'fileSearch', query, dryRun: true }, isAck('system-fileSearch'), 'system-fileSearch invalid ack');
+    assert.equal(ack.ok, false, `fileSearch query ${JSON.stringify(query)} must be rejected: ${JSON.stringify(ack)}`);
+  }
   for (const [action, expected] of [['exec', 'system-exec'], ['openUrl', 'system-openUrl'], ['shell', 'system-shell']]) {
     ack = await client.request({ type: 'system', action, command: 'calc.exe', url: 'https://example.com', dryRun: true }, isAck(expected), `${expected} ack`);
     assert.equal(ack.ok, false, `system action ${action} must be rejected: ${JSON.stringify(ack)}`);
@@ -310,7 +342,7 @@ try {
   assert.equal(ack.ok, false);
   await sleep(500);
   assert.equal((await allChildren()).length, 0, 'dryRun / rejected system actions must not spawn anything');
-  log(`system dryRun: ${LAUNCH_TARGETS.length} launch targets + search/type/lock/minimizeAll/volume/media accepted; invalid targets/commands/actions rejected; no child spawned`);
+  log(`system dryRun: ${LAUNCH_TARGETS.length} launch targets + launchApp/openSite/fileSearch/screenshot/search/type/lock/minimizeAll/volume/media accepted; invalid targets/commands/actions rejected; no child spawned`);
 
   // ---------- 4) 既有 action 按键 + 新增语音控制按键（dryRun ack） ----------
   for (const action of [...LEGACY_KEYS, ...VOICE_KEYS]) {

@@ -2395,8 +2395,8 @@ function renderLive2DLibrary() {
       : (live2dLibrary.roots.length
         ? '点模型即可切换；可以继续添加文件夹，或把文件夹 / 多个模型拖进来。'
         : canLocal
-          ? '点“选择文件夹”打开应用内文件夹窗口，可直接粘贴本机路径；支持 moc3（model3.json）与 moc2（model.json），模型可放在任意子文件夹里。'
-          : '支持 moc3（model3.json / *.model3.json）与 moc2（model.json / *.model.json）；模型可以放在总文件夹的任意子文件夹里。');
+          ? '点“选择文件夹”打开应用内文件夹窗口，可直接粘贴本机路径；支持 moc3（model3.json）与 moc2（model.json），也识别 rem.json 这类自定义文件名的模型 JSON；模型可放在任意子文件夹里。'
+          : '支持 moc3（model3.json / *.model3.json）与 moc2（model.json / *.model.json），也识别自定义文件名的模型 JSON（如 rem.json）；模型可以放在总文件夹的任意子文件夹里。');
     hintEl.classList.toggle('warn', needsAuth);
   }
   const rescanAllBtn = $('live2dRescanAll');
@@ -5298,6 +5298,7 @@ a11y = initAccessibility({
   params,
   getHands: () => activeHands,
   getFaces: () => activeFaces,
+  getVideo: () => video,
   getCapture: () => ({ camera: state.camera, mode: state.mode, mirror: state.mirror }),
   getPreset: () => state.gesturePreset,
   setPreset: (id) => setGesturePreset(id),

@@ -7,12 +7,16 @@
 #
 # Usage:
 #   powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File bridge/system.ps1 `
-#     -Action <launch|search|type|lock|minimizeAll|volume|media> [options] [-ValidateOnly]
+#     -Action <launch|launchApp|openSite|search|fileSearch|type|screenshot|lock|minimizeAll|volume|media> [options] [-ValidateOnly]
 #
 # Options:
 #   launch       -Target <browser|edge|chrome|notepad|calculator|explorer|settings|camera|terminal|paint|vscode>
+#   launchApp    -AppB64 <base64 utf8>   (Start Menu shortcut name)
+#   openSite     -Site <bilibili|baidu|google|youtube|github|zhihu|taobao|jd|weibo|douyin|xiaohongshu|translate>
 #   search       -QueryB64 <base64 utf8>
+#   fileSearch   -QueryB64 <base64 utf8> (opens Explorer search)
 #   type         -TextB64 <base64 utf8>
+#   screenshot   (saves primary screen PNG to Pictures\MOS-Screenshots)
 #   volume       -Direction <up|down|mute>
 #   media        -Command <playpause|next|prev|stop>
 #   lock / minimizeAll   (no extra options)
@@ -30,6 +34,8 @@ param(
   [string]$TextB64 = '',
   [string]$Direction = '',
   [string]$Command = '',
+  [string]$AppB64 = '',
+  [string]$Site = '',
   [switch]$ValidateOnly
 )
 
@@ -184,6 +190,74 @@ function Resolve-LaunchTarget {
   }
 }
 
+# Resolve an app name to an installed Start Menu shortcut (.lnk). Only shortcuts
+# under the current/all-users Start Menu are eligible; no arbitrary paths or commands.
+# This file is ASCII-only (Windows PowerShell 5.1 reads BOM-less files as ANSI);
+# localized aliases are resolved in bridge/server.mjs before the name is sent here.
+function Normalize-AppName {
+  param([string]$Value)
+  if ($null -eq $Value) { return '' }
+  return (($Value.ToLowerInvariant() -replace '[\s_\-\.\(\)\[\]\x27\x22]', ''))
+}
+
+function Resolve-InstalledApp {
+  param([string]$Name)
+  $target = $Name.Trim()
+  $wanted = Normalize-AppName $target
+  if (-not $wanted) { throw 'Empty app name' }
+  $catalog = @()
+  try {
+    foreach ($a in @(Get-StartApps -ErrorAction SilentlyContinue)) {
+      $n = [string]$a.Name
+      $id = [string]$a.AppID
+      if ($n -and $id) { $catalog += [pscustomobject]@{ Name = $n; Kind = 'aumid'; Target = $id } }
+    }
+  } catch {}
+  $roots = @(
+    (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+    (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs')
+  )
+  foreach ($root in $roots) {
+    if (-not (Test-Path -LiteralPath $root)) { continue }
+    $files = @(Get-ChildItem -LiteralPath $root -Recurse -Filter '*.lnk' -File -ErrorAction SilentlyContinue)
+    foreach ($f in $files) {
+      $catalog += [pscustomobject]@{ Name = [System.IO.Path]::GetFileNameWithoutExtension($f.Name); Kind = 'lnk'; Target = $f.FullName }
+    }
+  }
+  $best = $null
+  $bestScore = 0
+  foreach ($entry in $catalog) {
+    $n = Normalize-AppName ([string]$entry.Name)
+    if (-not $n) { continue }
+    $score = 0
+    if ($n -eq $wanted) { $score = 100 }
+    elseif ($n.StartsWith($wanted)) { $score = 80 }
+    elseif ($wanted.StartsWith($n)) { $score = 70 }
+    elseif ($n.Contains($wanted)) { $score = 60 }
+    elseif ($wanted.Length -ge 2 -and $n.Length -ge 2 -and $wanted.Contains($n)) { $score = 50 }
+    if ($score -gt $bestScore) { $bestScore = $score; $best = $entry }
+  }
+  if (-not $best) {
+    throw ("App not found in Start Menu: " + $Name + ". Use the name shown in the Start Menu, or a built-in target such as browser / notepad.")
+  }
+  return $best
+}
+
+$SiteTargets = @{
+  'bilibili' = 'https://www.bilibili.com/'
+  'baidu' = 'https://www.baidu.com/'
+  'google' = 'https://www.google.com/'
+  'youtube' = 'https://www.youtube.com/'
+  'github' = 'https://github.com/'
+  'zhihu' = 'https://www.zhihu.com/'
+  'taobao' = 'https://www.taobao.com/'
+  'jd' = 'https://www.jd.com/'
+  'weibo' = 'https://weibo.com/'
+  'douyin' = 'https://www.douyin.com/'
+  'xiaohongshu' = 'https://www.xiaohongshu.com/'
+  'translate' = 'https://translate.google.com/'
+}
+
 # Fixed allowlists (defence in depth: server.mjs validates too).
 $LaunchTargets = @('browser', 'edge', 'chrome', 'notepad', 'calculator', 'explorer', 'settings', 'camera', 'terminal', 'paint', 'vscode')
 $MaxQueryChars = 300
@@ -201,6 +275,34 @@ try {
       Write-Result $detail
     }
 
+    'launchApp' {
+      $appName = (Decode-B64 $AppB64 'app').Trim()
+      if ([string]::IsNullOrEmpty($appName)) { throw 'Empty app name' }
+      if ($appName.Length -gt 48) { throw 'App name too long' }
+      if ($appName -match '[\\/:*?"<>|;&$`]' -or $appName -eq '.' -or $appName -eq '..') { throw 'App name contains invalid characters' }
+      $detail = 'launch app ' + $appName
+      if (-not $ValidateOnly) {
+        $hit = Resolve-InstalledApp $appName
+        $detail = 'start ' + [string]$hit.Name
+        if ($hit.Kind -eq 'aumid') {
+          Start-Process -FilePath 'explorer.exe' -ArgumentList ('shell:AppsFolder\' + [string]$hit.Target) | Out-Null
+        } else {
+          Start-Process -FilePath ([string]$hit.Target) | Out-Null
+        }
+      }
+      Write-Result $detail
+    }
+
+    'openSite' {
+      $key = $Site.Trim().ToLowerInvariant()
+      if (-not $SiteTargets.ContainsKey($key)) { throw ("Unsupported site: " + $Site) }
+      $url = $SiteTargets[$key]
+      if (-not $ValidateOnly) {
+        Start-Process -FilePath $url | Out-Null
+      }
+      Write-Result ('open site ' + $url)
+    }
+
     'search' {
       $query = (Decode-B64 $QueryB64 'query').Trim()
       if ([string]::IsNullOrEmpty($query)) { throw 'Empty search query' }
@@ -212,6 +314,18 @@ try {
         Start-Process -FilePath $url | Out-Null
       }
       Write-Result $url
+    }
+
+    'fileSearch' {
+      $query = (Decode-B64 $QueryB64 'query').Trim()
+      if ([string]::IsNullOrEmpty($query)) { throw 'Empty file search query' }
+      if ($query.Length -gt 120) { throw ("File search query too long (max 120 chars)") }
+      if ($query.IndexOf([char]0) -ge 0) { throw 'File search query contains a NUL character' }
+      $uri = 'search-ms:query=' + [System.Uri]::EscapeDataString($query) + '&crumb=location:'
+      if (-not $ValidateOnly) {
+        Start-Process -FilePath $uri | Out-Null
+      }
+      Write-Result ('file search ' + $query.Length + ' chars')
     }
 
     'type' {
@@ -255,6 +369,29 @@ try {
           [MocapSystemNative]::Chord(0x5B, 0x44)
         }
         Start-Sleep -Milliseconds 100
+      }
+      Write-Result $detail
+    }
+
+    'screenshot' {
+      $detail = 'screenshot saved to Pictures\MOS-Screenshots'
+      if (-not $ValidateOnly) {
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+        $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        try {
+          $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+        } finally {
+          $g.Dispose()
+        }
+        $dir = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'MOS-Screenshots'
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $file = Join-Path $dir ('mos-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.png')
+        $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        $detail = 'screenshot ' + $file
       }
       Write-Result $detail
     }

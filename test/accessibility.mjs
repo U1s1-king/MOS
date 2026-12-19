@@ -5,6 +5,8 @@ import {
   parseVoiceCommand, offlineTranslate, extractSignFeatures, extractMouthFeatures,
   classifyVector, describeMouth, flattenVocab, PHRASE_PAIRS,
   builtinSignWord, builtinLipSyllable, BUILTIN_SIGN_GESTURES, BUILTIN_LIP_SYLLABLES, BUILTIN_WORDS,
+  SITE_TARGETS, CLOUD_DEFAULTS, CLOUD_PRESETS, normalizeCloudConfig, parseCloudPlan, buildCloudPlanMessages,
+  parseCloudSignResult, pcmRms, encodeWavPcm16,
 } from '../src/accessibility.js';
 
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -20,6 +22,20 @@ let unitSummary = null;
     ['打开浏览器', { kind: 'system', action: 'launch', target: 'browser' }],
     ['请帮我打开记事本', { kind: 'system', action: 'launch', target: 'notepad' }],
     ['打开计算器', { kind: 'system', action: 'launch', target: 'calculator' }],
+    ['打开微信', { kind: 'system', action: 'launchApp', app: '微信' }],
+    ['把微信打开', { kind: 'system', action: 'launchApp', app: '微信' }],
+    ['小莫，帮我打开一下记事本', { kind: 'system', action: 'launch', target: 'notepad' }],
+    ['打开 B 站', { kind: 'system', action: 'openSite', site: 'bilibili' }],
+    ['打开百度网盘', { kind: 'system', action: 'launchApp', app: '百度网盘' }],
+    ['打开一个不存在的应用', { kind: 'system', action: 'launchApp', app: '一个不存在的' }],
+    ['最大化窗口', { kind: 'action', action: 'maximizeWindow' }],
+    ['最小化窗口', { kind: 'action', action: 'minimizeWindow' }],
+    ['还原窗口', { kind: 'action', action: 'restoreWindow' }],
+    ['截屏', { kind: 'system', action: 'screenshot' }],
+    ['找文件 预算表', { kind: 'system', action: 'fileSearch', query: '预算表' }],
+    ['播放', { kind: 'system', action: 'media', command: 'playpause' }],
+    ['下一首', { kind: 'system', action: 'media', command: 'next' }],
+    ['声音小一点', { kind: 'system', action: 'volume', direction: 'down' }],
     ['open notepad', { kind: 'system', action: 'launch', target: 'notepad' }],
     ['搜索 今天的天气', { kind: 'system', action: 'search', query: '今天的天气' }],
     ['搜索一下天气', { kind: 'system', action: 'search', query: '天气' }],
@@ -43,12 +59,69 @@ let unitSummary = null;
     ['停止语音', { kind: 'stop' }],
     ['stop listening', { kind: 'stop' }],
     ['今天天气不错', { kind: 'none' }],
-    ['打开一个不存在的应用', { kind: 'none' }],
   ];
   for (const [text, expected] of cases) {
     const got = parseVoiceCommand(text);
     for (const [k, v] of Object.entries(expected)) assert.equal(got[k], v, `parseVoiceCommand(${text}).${k}: ${JSON.stringify(got)}`);
   }
+  // 云端配置 / 规划器 / 手语结果 / WAV 编码（纯函数）
+  assert.ok(SITE_TARGETS.bilibili && SITE_TARGETS.baidu);
+  assert.ok(CLOUD_PRESETS.siliconflow.asrModel.includes('SenseVoice'));
+  assert.equal(CLOUD_DEFAULTS.asrModel, 'gpt-transcribe');
+  const cc = normalizeCloudConfig({ baseUrl: 'https://api.example.com/v1/', apiKey: ' sk-test ', asrModel: '', chatModel: 'my-chat' });
+  assert.equal(cc.baseUrl, 'https://api.example.com/v1');
+  assert.equal(cc.apiKey, 'sk-test');
+  assert.equal(cc.asrModel, 'gpt-transcribe');
+  assert.equal(cc.chatModel, 'my-chat');
+  const planCases = [
+    ['{"kind":"launchApp","app":"微信"}', { kind: 'system', action: 'launchApp', app: '微信' }],
+    ['{"kind":"launch","target":"notepad"}', { kind: 'system', action: 'launch', target: 'notepad' }],
+    ['{"kind":"openSite","site":"bilibili"}', { kind: 'system', action: 'openSite', site: 'bilibili' }],
+    ['{"kind":"search","query":"天气"}', { kind: 'system', action: 'search', query: '天气' }],
+    ['{"kind":"fileSearch","query":"预算表"}', { kind: 'system', action: 'fileSearch', query: '预算表' }],
+    ['{"kind":"type","text":"你好"}', { kind: 'system', action: 'type', text: '你好' }],
+    ['{"kind":"key","action":"maximizeWindow"}', { kind: 'action', action: 'maximizeWindow' }],
+    ['{"kind":"media","command":"next"}', { kind: 'system', action: 'media', command: 'next' }],
+    ['{"kind":"volume","direction":"down"}', { kind: 'system', action: 'volume', direction: 'down' }],
+    ['{"kind":"screenshot"}', { kind: 'system', action: 'screenshot' }],
+    ['{"kind":"lock"}', { kind: 'system', action: 'lock' }],
+    ['{"kind":"minimizeAll"}', { kind: 'system', action: 'minimizeAll' }],
+    ['{"kind":"stop"}', { kind: 'stop' }],
+  ];
+  for (const [raw, expected] of planCases) {
+    const got = parseCloudPlan(raw);
+    for (const [k, v] of Object.entries(expected)) assert.equal(got[k], v, `parseCloudPlan(${raw}).${k}: ${JSON.stringify(got)}`);
+  }
+  assert.equal(parseCloudPlan('```json\n{"kind":"launchApp","app":"微信"}\n```').app, '微信');
+  assert.equal(parseCloudPlan('{"kind":"launchApp","app":"../evil.exe"}').kind, 'none');
+  assert.equal(parseCloudPlan('{"kind":"openSite","site":"evil.com"}').kind, 'none');
+  assert.equal(parseCloudPlan('{"kind":"key","action":"runShell"}').kind, 'none');
+  assert.equal(parseCloudPlan('{"kind":"shell","command":"rm -rf /"}').kind, 'none');
+  assert.equal(parseCloudPlan('not json at all').kind, 'none');
+  assert.equal(parseCloudPlan('{"kind":"text","text":"只是转写"}').cloudText, true);
+  const askPlan = parseCloudPlan('{"kind":"none","ask":"要打开哪个应用？"}');
+  assert.equal(askPlan.kind, 'none');
+  assert.equal(askPlan.ask, '要打开哪个应用？');
+  assert.match(buildCloudPlanMessages('帮我把微信打开')[1].content, /不可信数据/);
+  // 手语结果解析：严格 JSON / 纯文本 / 不确定 / 低置信度由 UI 把关
+  const signOk = parseCloudSignResult('{"mode":"sign","glosses":["你好"],"text":"你好","confidence":0.8}');
+  assert.equal(signOk.ok, true);
+  assert.equal(signOk.text, '你好');
+  assert.equal(signOk.confidence, 0.8);
+  assert.equal(parseCloudSignResult('{"mode":"unknown","glosses":[],"text":"","confidence":0.1}').uncertain, true);
+  assert.equal(parseCloudSignResult('{"mode":"sign","glosses":["你好"],"text":"","confidence":50}').text, '你好');
+  assert.equal(parseCloudSignResult('不确定').uncertain, true);
+  assert.equal(parseCloudSignResult('你好').text, '你好');
+  // PCM / WAV 编码（云端 ASR 直接上传 16-bit WAV）
+  assert.ok(Math.abs(pcmRms([0.5, -0.5, 0.5, -0.5]) - 0.5) < 1e-9);
+  const wav = encodeWavPcm16([0, 0.5, -0.5, 1, -1, 2], 16000);
+  assert.equal(wav.length, 44 + 6 * 2);
+  assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
+  assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE');
+  const dv = new DataView(wav.buffer);
+  assert.equal(dv.getUint32(24, true), 16000);
+  assert.equal(dv.getUint32(40, true), 12);
+  assert.equal(dv.getInt16(44 + 10, true), 32767, '超过 1 的采样应限幅');
   // 离线短语翻译（中英双向 + 词拼接 + 未覆盖返回 null）
   assert.equal(offlineTranslate('你好', 'zh-en'), 'Hello');
   assert.equal(offlineTranslate('我需要帮助', 'zh-en'), 'I need help');

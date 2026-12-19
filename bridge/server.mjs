@@ -37,6 +37,9 @@ const config = {
     selectAll: '^a',
     save: '^s',
     closeWindow: '%{F4}',
+    maximizeWindow: '%{SPACE}x',
+    minimizeWindow: '%{SPACE}n',
+    restoreWindow: '%{SPACE}r',
     tab: '{TAB}',
     up: '{UP}',
     down: '{DOWN}',
@@ -296,11 +299,24 @@ const repoRoot = path.join(__dirname, '..');
 const voiceScript = path.join(repoRoot, 'scripts', 'voice_listen.ps1');
 const systemScript = path.join(__dirname, 'system.ps1');
 const VOICE_LANG_RE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
-const SYSTEM_ACTIONS = new Set(['launch', 'search', 'type', 'lock', 'minimizeAll', 'volume', 'media']);
+const SYSTEM_ACTIONS = new Set(['launch', 'launchApp', 'openSite', 'search', 'type', 'lock', 'minimizeAll', 'volume', 'media', 'screenshot', 'fileSearch']);
 const LAUNCH_TARGETS = new Set(['browser', 'edge', 'chrome', 'notepad', 'calculator', 'explorer', 'settings', 'camera', 'terminal', 'paint', 'vscode']);
+const SITE_TARGETS = new Set(['bilibili', 'baidu', 'google', 'youtube', 'github', 'zhihu', 'taobao', 'jd', 'weibo', 'douyin', 'xiaohongshu', 'translate']);
 const MAX_QUERY_CHARS = 300;
 const MAX_TEXT_CHARS = 2000;
+const MAX_APP_CHARS = 48;
 const SYSTEM_TIMEOUT_MS = 20000;
+
+// 常见英文 / 别名 → 开始菜单里常见的中文快捷方式名（用户仍可自己说开始菜单里的原名）
+const APP_ALIASES = {
+  wechat: '微信', weixin: '微信', wecom: '企业微信', qq: 'QQ', dingtalk: '钉钉',
+  feishu: '飞书', lark: '飞书', netease: '网易云音乐', neteasemusic: '网易云音乐', qqmusic: 'QQ音乐',
+  wps: 'WPS Office', word: 'Word', excel: 'Excel', powerpoint: 'PowerPoint',
+  chrome: 'Google Chrome', edge: 'Microsoft Edge', vscode: 'Visual Studio Code', steam: 'Steam',
+  telegram: 'Telegram', whatsapp: 'WhatsApp', bilibili: '哔哩哔哩', tencentmeeting: '腾讯会议',
+  baidunetdisk: '百度网盘', douyin: '抖音',
+};
+const appAliasKey = (s) => String(s || '').toLowerCase().replace(/[\s_\-.]/g, '');
 
 const clients = new Set();
 
@@ -520,6 +536,25 @@ function validateSystemRequest(msg) {
     if (!LAUNCH_TARGETS.has(target)) return fail('unknown launch target: ' + (target || '(missing)'));
     return { ok: true, ackAction, action: rawAction, extraArgs: ['-Target', target], detail: 'launch ' + target };
   }
+  if (rawAction === 'launchApp') {
+    const rawApp = typeof msg.app === 'string' ? msg.app.replace(/\s+/g, ' ').trim() : '';
+    if (!rawApp) return fail('empty app name');
+    if (rawApp.length > MAX_APP_CHARS) return fail('app name too long (max ' + MAX_APP_CHARS + ' chars)');
+    if (/[\\/:*?"<>|;&$`\u0000-\u001f]/.test(rawApp) || rawApp === '.' || rawApp === '..') return fail('app name contains invalid characters');
+    const app = APP_ALIASES[appAliasKey(rawApp)] || rawApp;
+    return {
+      ok: true,
+      ackAction,
+      action: rawAction,
+      extraArgs: ['-AppB64', Buffer.from(app, 'utf8').toString('base64')],
+      detail: 'launch app ' + app,
+    };
+  }
+  if (rawAction === 'openSite') {
+    const site = typeof msg.site === 'string' ? msg.site.trim().toLowerCase() : '';
+    if (!SITE_TARGETS.has(site)) return fail('unknown site: ' + (site || '(missing)'));
+    return { ok: true, ackAction, action: rawAction, extraArgs: ['-Site', site], detail: 'open site ' + site };
+  }
   if (rawAction === 'search') {
     if (typeof msg.query !== 'string') return fail('query must be a string');
     const query = msg.query.replace(/\u0000/g, '').trim();
@@ -531,6 +566,19 @@ function validateSystemRequest(msg) {
       action: rawAction,
       extraArgs: ['-QueryB64', Buffer.from(query, 'utf8').toString('base64')],
       detail: 'search ' + query.length + ' chars',
+    };
+  }
+  if (rawAction === 'fileSearch') {
+    if (typeof msg.query !== 'string') return fail('query must be a string');
+    const query = msg.query.replace(/\u0000/g, '').trim();
+    if (!query) return fail('empty file search query');
+    if (query.length > 120) return fail('file search query too long (max 120 chars)');
+    return {
+      ok: true,
+      ackAction,
+      action: rawAction,
+      extraArgs: ['-QueryB64', Buffer.from(query, 'utf8').toString('base64')],
+      detail: 'file search ' + query.length + ' chars',
     };
   }
   if (rawAction === 'type') {
@@ -557,7 +605,7 @@ function validateSystemRequest(msg) {
     if (!['playpause', 'next', 'prev', 'stop'].includes(command)) return fail('invalid media command: ' + (command || '(missing)'));
     return { ok: true, ackAction, action: rawAction, extraArgs: ['-Command', command], detail: 'media ' + command };
   }
-  // lock / minimizeAll take no parameters
+  // lock / minimizeAll / screenshot take no parameters
   return { ok: true, ackAction, action: rawAction, extraArgs: [], detail: rawAction };
 }
 

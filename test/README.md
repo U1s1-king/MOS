@@ -62,11 +62,9 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   超时 / 降级，需 4173 + 4174 服务与假摄像头 `hand2.y4m`）、`remote-ui.mjs`（真实 UI 流程：
   选择 → 配对弹窗 → 多网卡切换 → 手机页 → 开始捕捉 → 手机断开 → 取消）、`remote-mdns.mjs`
   （用连接本机局域网 IP 的 WSS 客户端验证手机 / 电脑 `.local` mDNS 候选重写为局域网 IP；无 LAN IPv4 时自动跳过）
-- 无障碍沟通：`accessibility.mjs`（命令解析 / 离线翻译 / 手部与口型特征 kNN / 内置手势与口型音节单测；浏览器端
+- 无障碍沟通：`accessibility.mjs`（命令解析 / 云端规划与手语结果解析 / WAV 编码 / 离线翻译 / 手部与口型特征 kNN / 内置手势与口型音节单测；浏览器端
   内置 7 个手势词 + 40 常用词卡、数字兜底、大字模式、自定义词优先、合成手 / 脸录入词库、离线互译、
-  语音命令经桥 dry-run、真实假摄像头开启 / 关闭与预设恢复；需要 `test/assets/fusion.y4m` 与 4173 + 8765 服务）、`voice-sidecar.mjs`（SAPI 离线语音：
-  用 TTS 生成临时 WAV 测试 `voice_listen.ps1`，不需要麦克风）、`voice-actions.mjs`（桥的
-  `voice` / `system` 协议 dry-run：不真的打开应用 / 锁屏 / 输入）
+  语音命令经桥 dry-run、真实假摄像头开启 / 关闭与预设恢复；需要 `test/assets/fusion.y4m` 与 4173 + 8765 服务）、`ai-cloud.mjs`（mock OpenAI 兼容上游验证 /api/ai 代理、云端语音 WAV、云端指令规划 dry-run、云端手语 6 帧；用 TTS + Chrome fake audio 验证真实录音 → VAD → WAV → 代理 → mock ASR → 命令，不调用真实云 / 不需要 Key）、`voice-sidecar.mjs`（SAPI 离线回退：用 TTS 生成临时 WAV 测试 `voice_listen.ps1`，不需要麦克风）、`voice-actions.mjs`（桥的 `voice` / `system` 协议 dry-run：包含 launchApp / openSite / fileSearch / screenshot / 窗口按键；不真的打开应用 / 锁屏 / 输入）
 - 响应 / 内存：`latency.mjs`（融合模式面部每 2 帧抽样、空气鼠标一步跟随残差、2× DPI 下叠加层
   DPR 1.5、窗口隐藏释放画布、Worker 两轮加载 / 停止后的堆增长；需要 `test/assets/fusion.y4m` 与 4173 服务）
   、`media-latency.mjs`（仅 Windows：旧路径每次 spawn `system.ps1` 对比常驻鼠标助手 ping 热路径；
@@ -88,9 +86,6 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
 - 测试不要求真实手机；真实手机需与电脑同一 Wi-Fi 并信任自签名证书。
 - 全局指向环测试不启动真实 Python 悬浮窗；真实运行需要 Python + Pillow
   （`npm run setup:desktop`）与本地桥。
-- 语音测试不需要麦克风：`accessibility.mjs` 用 `bridgeDry=1` 跑命令；`voice-sidecar.mjs` 用
-  Windows TTS 生成 WAV；真实麦克风识别需要系统已装对应语言的 SAPI 识别器（本机中文 zh-CN）。
-  `voice-sidecar.mjs` 需要系统有 zh-CN SAPI 识别器与 Huihui TTS 语音；`voice-actions.mjs`
-  在无音频设备时会跳过真实麦克风联调，只跑 dry-run / 协议 / sidecar 生命周期。
+- 语音测试不需要真实麦克风 / 云端 Key：`accessibility.mjs` 用 `bridgeDry=1` 跑命令；`ai-cloud.mjs` 用本机 mock 上游 + Chrome fake audio（TTS WAV 补静音）；`voice-sidecar.mjs` 用 Windows TTS 生成 WAV 测本地 SAPI 回退。`ai-cloud.mjs` 的假音频分支在无 zh-CN TTS 时自动跳过；`voice-sidecar.mjs` 需要 zh-CN SAPI 识别器与 Huihui TTS；`voice-actions.mjs` 在无音频设备时会跳过真实麦克风联调，只跑 dry-run / 协议 / sidecar 生命周期。真实云端识别准确率 / 延迟 / 计费必须由用户用自己的 Key 实测。
 - 在线翻译默认开启（会发给 MyMemory）；`accessibility.mjs` 关闭在线翻译以用内置短语库做确定性
   断言。想手动验证在线翻译：`POST /translate {text:'你好',from:'zh-CN',to:'en-US'}`。

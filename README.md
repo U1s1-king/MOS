@@ -91,7 +91,7 @@ npm start                 # http://127.0.0.1:4173/，并自动拉起本地桥 87
 | `npm run bridge` | 单独启动本地桥（按键 / 系统鼠标 / VMC / OSC） |
 | `npm run setup:desktop` | 安装 pywebview + Pillow（悬浮圆环绘制） |
 | `npm run test` | 核心自动化测试（见“测试”） |
-| `npm run test:all` | 完整自动化测试（43 项，含 Live2D、模型库、缩放 / 清晰度、粒子库、桥、缓存、系统指向与内存 / 延迟基准） |
+| `npm run test:all` | 完整自动化测试（44 项，含 Live2D、模型库、缩放 / 清晰度、无障碍云端口语 / 手语 / 控电脑、粒子库、桥、缓存、系统指向与内存 / 延迟基准） |
 | `npm run test:overlay` | 系统指向 / 全局指向环测试（dry-run，不弹窗） |
 | `npm run test:remote` | 手机无线摄像头（模拟手机端 WebRTC + UI 端到端 + mDNS 候选重写） |
 | `npm run test:media` | 影音预设：手势 → 媒体 / 音量系统动作（dry-run） |
@@ -101,6 +101,7 @@ npm start                 # http://127.0.0.1:4173/，并自动拉起本地桥 87
 | `npm run test:live2d-interactions` | Live2D 待机表演 / 语义表情 / 看向鼠标 / 命中点击 / 抚摸 / 拖动 / 自动开关（moc3 + moc2） |
 | `npm run test:live2d-library` | Live2D 模型库：应用内文件夹浏览器 / 总文件夹扫描 / 嵌套与坏 JSON / 按模型引用读取 / 目录句柄加载 / 切换 / 搜索 / 移除 / 记住文件夹与上次模型 |
 | `npm run test:live2d-zoom` | Live2D 缩放与清晰度：1.5 倍 DPR 画布渲染、滚轮锚点 / 50%–600% / 按钮 / 滑条 / 键盘 / 拖动 / 双击复位（moc3 + moc2） |
+| `npm run test:ai-cloud` | 无障碍云端大模型：OpenAI 兼容代理 / 语音识别 WAV / 指令规划（白名单动作 / dry-run）/ 手语 6 帧视觉识别 / 配置与回退（mock 上游，不调真实云） |
 | `npm run test:particles-interactions` | 粒子库鼠标跟手 / 统一光环、单击 / 双击 / 右键 / 拖动 / 滚轮 |
 | `npm run test:accessibility` | 无障碍工作台：词库 kNN、翻译、语音命令 dry-run、摄像头与预设恢复 |
 | `npm run test:latency` | 响应 / 内存回归：融合模式面部抽样、鼠标快速跟随、叠加层 DPR 与隐藏释放、Worker 循环堆增长 |
@@ -120,7 +121,7 @@ npm start                 # http://127.0.0.1:4173/，并自动拉起本地桥 87
 
 - 进入页面自动确保面部捕捉：手势模式会升级为“手势+面部”，面部模式保持；没有摄像头时进入待机表演（自动待机动作、看向鼠标 / 环视、随机表情），也可以直接点击 / 抚摸 / 拖动模型。
 - **模型库：选一个文件夹，列出里面所有模型**
-  - 点“选择文件夹（扫描全部模型）”选一个**总文件夹**（例如 `我的Live2D/`，或放多个模型下载目录的文件夹）；会递归找出里面所有模型 JSON：moc3（`model3.json` / `*.model3.json`）与 moc2（`model.json` / `*.model.json`），按文件夹分组列在“模型库”里。**不用再每次都选到具体模型文件**，点列表任意模型即可切换。
+  - 点“选择文件夹（扫描全部模型）”选一个**总文件夹**（例如 `我的Live2D/`，或放多个模型下载目录的文件夹）；会递归找出里面所有模型 JSON：moc3（`model3.json` / `*.model3.json`）与 moc2（`model.json` / `*.model.json`），**也按内容识别自定义文件名的模型 JSON（例如 `rem.json`）**，按文件夹分组列在“模型库”里。**不用再每次都选到具体模型文件**，点列表任意模型即可切换。
   - **桌面版默认打开应用内文件夹浏览器**：不再弹系统原生“选择此网站可以查看的文件夹”窗口，也不触发浏览器权限请求；可直接把完整路径粘贴到地址栏（例如 `E:\Live2D模型`），或用磁盘 / 用户目录 / 项目目录快捷入口逐层点选，选“选择当前文件夹”即扫描。模态框里仍保留“系统选择器”回退（原生窗口）；静态托管 / 非本机访问时自动回退原生选择 / 目录句柄。
   - 兼容很多 moc2 模型包的裸 `model.json` 结构（例如 `01/model.json` + `01/data/model.moc` + `01/data/textures/...`，不要求文件名带前缀）；也兼容中文 / 空格目录：交给 pixi-live2d-display 前会自动把非 ASCII 路径段重映射为安全路径并同步改写模型 JSON 引用（pixi 的文件夹加载器对中文路径校验有 bug），所以选中文上级文件夹或直接选 `01` 都可以。
   - 每个模型卡显示 `moc3/moc2` 徽标、模型名、相对路径、动作组 / 表情数量；当前模型高亮，切换时显示“加载中…”，失败会标“加载失败”并在状态栏给出原因。
@@ -151,7 +152,7 @@ npm start                 # http://127.0.0.1:4173/，并自动拉起本地桥 87
 - 支持表情按钮、动作组、头 / 眼 / 嘴 / 眉 / 视线 / 身体摆动 / 呼吸 / 脸颊；动作组中未映射的手臂 / 身体仍可正常播放。
 - 麦克风口型（音量驱动嘴型）、VMC / OSC 表情输出、OBS 透明输出均在右侧“输出与交互”中开关。
 - Live2D 引擎离开页面后停止 ticker 与待机定时器，再次进入恢复；模型文件夹 Blob URL 在切换 / 销毁时回收；模型库列表与目录句柄保留在内存 / 本机 IndexedDB，不占用引擎渲染资源。
-- 验证：`test/live2d-library.mjs` 用 Haru + Shizuku 验证总文件夹递归扫描（含嵌套 / 隐藏目录 / 坏 JSON）、裸 `model.json` 与中文路径重映射、按模型引用收集文件（含跨目录音效）、**应用内本机文件夹浏览器**（粘贴路径 / 进子目录 / 返回 / 无效路径提示 / 选择当前文件夹 / 无原生窗口）、本机 API 单元（列目录 / 扫描 / token 读文件 / 越界拒绝）、模拟目录选择器加载与去重、多模型列表 / 搜索 / 切换 / 移除、IndexedDB / 本机路径恢复与空文件夹状态、示例自动恢复与显式参数优先；`test/auto-map.mjs` 断言 Haru（无 cdi3，42 参数）与 Shizuku（moc2，58 参数）20/20 角色适配、范围正确、读回误差 < 1e-6、嘴形 / 脸红 / 身体 / 眼笑选对参数，以及自定义 / 通用 / blink / 模糊别名与无范围弱映射提示；`test/live2d-zoom.mjs` 在 1.5 倍 DPR 下验证画布 backing store 与渲染分辨率、滚轮锚点缩放 / 50%–600% 边界 / 按钮 / 滑条 / 键盘 / 拖动 / 双击复位，并分别在 moc3 与 moc2 上验证；`test/live2d-follow.mjs` 对两个模型各做 8 秒真实跟随，`followed:true`；`test/live2d-interactions.mjs` 验证语义表情标签、鼠标看向、命中摸头 / 戳一戳 / 捏脸、长按抚摸、拖动 / 双击复位、自动待机动作 / 随机表情、待机表演开关、moc3 与 moc2 两种模型。本机另有 cdi3（moc3）与 moc2 私有模型（不随仓库）验证 20/20 适配；详见 `docs/LIVE2D_SETUP.md`。
+- 验证：`test/live2d-library.mjs` 用 Haru + Shizuku 验证总文件夹递归扫描（含嵌套 / 隐藏目录 / 坏 JSON）、裸 `model.json` 与中文路径重映射、按模型引用收集文件（含跨目录音效）、**应用内本机文件夹浏览器**（粘贴路径 / 进子目录 / 返回 / 无效路径提示 / 选择当前文件夹 / 无原生窗口）、本机 API 单元（列目录 / 扫描 / token 读文件 / 越界拒绝）、模拟目录选择器加载与去重、多模型列表 / 搜索 / 切换 / 移除、IndexedDB / 本机路径恢复与空文件夹状态、示例自动恢复与显式参数优先；`test/auto-map.mjs` 断言 Haru（无 cdi3，42 参数）与 Shizuku（moc2，58 参数）20/20 角色适配、范围正确、读回误差 < 1e-6、嘴形 / 脸红 / 身体 / 眼笑选对参数，以及自定义 / 通用 / blink / 模糊别名与无范围弱映射提示；`test/live2d-zoom.mjs` 在 1.5 倍 DPR 下验证画布 backing store 与渲染分辨率、滚轮锚点缩放 / 50%–600% 边界 / 按钮 / 滑条 / 键盘 / 拖动 / 双击复位，并分别在 moc3 与 moc2 上验证；`test/live2d-follow.mjs` 对两个模型各做 8 秒真实跟随，`followed:true`；`test/live2d-interactions.mjs` 验证语义表情标签、鼠标看向、命中摸头 / 戳一戳 / 捏脸、长按抚摸、拖动 / 双击复位、自动待机动作 / 随机表情、待机表演开关、moc3 与 moc2 两种模型。本机另有 cdi3（moc3）与 moc2 私有模型（不随仓库）验证 20/20 适配；详见 `docs/LIVE2D_SETUP.md`。无障碍：`test/accessibility.mjs` 覆盖云端配置归一化 / 规划 JSON 安全校验 / 手语结果解析 / WAV 编码与前端命令；`test/ai-cloud.mjs` 用 mock OpenAI 兼容上游验证代理（/models、/asr、/chat、/vision、重试、地址校验与同源限制）与浏览器端“填接口 → 测试连接 → 云端口语 → 白名单 dry-run 动作 → 云端手语 6 帧 → 清除配置回退”，并实测假音频经真实录音 / VAD / WAV / 代理链路触发“打开微信”命令；`test/voice-actions.mjs` 扩展了 launchApp / openSite / fileSearch / screenshot 与窗口按键的白名单校验。
 
 ### 粒子库
 
@@ -342,6 +343,7 @@ npm start                 # http://127.0.0.1:4173/，并自动拉起本地桥 87
   2. 保持该手语动作约 1 秒，系统自动采集 5 次手部特征（21 个关键点归一化 + 手指伸直 + 指尖距离，共 52 维）；
   3. 点“开始识别”，做动作后会稳定识别并写入右侧文字；自定义词优先于内置手势，不匹配时内置手势兜底；同一动作不会连续重复，换动作或手移开后可再次识别；也可直接点词条手动追加；
   4. 可导出 / 导入词库 JSON（给同一个家庭 / 社群共用），自定义词库存本机 `localStorage`。
+- **云端手语识别（可选、实验）**：在“语音 / 控电脑”里填 OpenAI 兼容视觉模型后，点“云端识别一次（6 帧）”会把连续 6 帧摄像头画面发到云端；提示词要求返回严格 JSON（mode / glosses / text / confidence），低置信度或“不确定”时不会写入文字。通用视觉模型零样本手语识别准确率有限（研究显示远低于专用 CSL / ASL 模型），因此只作为辅助 / 实验功能；长句与专业场景请用人工翻译。可用你自己的 OpenAI 兼容网关 / 自建 VLM；内置手势与自定义词仍可离线使用。
 - 识别是本地 kNN（无需联网、无模型下载）；通用**句子级 CSL / ASL 翻译**需要训练数据集和模型，开源参考（Geo-Sign、sign.mt、sign-language-translator、WLASL / How2Sign / Uni-Sign 等）和接入建议见文档。
 
 ### 口型
@@ -353,18 +355,23 @@ npm start                 # http://127.0.0.1:4173/，并自动拉起本地桥 87
 
 ### 语音转文字 + 语音控电脑
 
-- **引擎**：
-  - **本地 Windows 语音（离线）**：经本地桥启动 `scripts/voice_listen.ps1`，使用 Windows 自带的 `System.Speech` 语音识别（不联网、不下载模型）；需要系统已安装对应语言的语音识别器（当前开发机为 `zh-CN`；英文需要 Windows 安装 en-US 语音识别）。没有麦克风 / 想测试时，直接用下方“输入命令测试”输入框。
-  - **浏览器语音（在线）**：Chrome / WebView2 的 Web Speech API，多语言但依赖浏览器在线服务；本地不可用时自动提示。
+- **引擎**（默认优先云端；没配置则回退本地）：
+  - **云端语音识别（推荐，需自填接口）**：在“云端大模型接口”里填 OpenAI 兼容的 API 地址 / Key / 语音模型（内置硅基流动、OpenAI、Groq 预设，也可自定义）。浏览器用 WebAudio 采集单声道 PCM、本地 VAD 断句、编码 16-bit WAV 后经本机 `/api/ai/asr` 代理转发到 `/audio/transcriptions`；Key 只存本机浏览器 / 服务端环境变量，不写入仓库与日志。`gpt-transcribe` 用 `languages[]`；whisper / Groq 用 `language`；SenseVoice 只发 `file + model`。
+    保存接口后若当前引擎是本地 / 浏览器语音，会自动切到云端语音识别（可手动切回）；建议先点“测试连接”。Key 留空时用服务端环境变量里的 Key。
+  - **本地 Windows 语音（离线，回退）**：经本地桥启动 `scripts/voice_listen.ps1`，使用 Windows 自带的 `System.Speech`（SAPI；不联网、不下载模型）；需要系统已安装对应语言的语音识别器（当前开发机为 `zh-CN`）。作为无云端配置 / 离线兜底。
+  - **浏览器语音（在线，回退）**：Chrome / WebView2 的 Web Speech API，多语言但依赖浏览器在线服务。
+  - **服务端环境变量（部署 / 自动化）**：`MOS_AI_BASE_URL`、`MOS_AI_API_KEY`（也兼容 `OPENAI_BASE_URL` / `OPENAI_API_KEY`）、`MOS_AI_ASR_MODEL`、`MOS_AI_CHAT_MODEL`、`MOS_AI_VISION_MODEL`；页面里填写的配置优先，Key 留空时使用服务端 Key（界面显示“已配置（服务端 Key）”）。
+  - 云端语音链路：点“开始聆听”→ 说话（停顿约 1 秒自动断句）→ “云端识别中…” → 结果进入命令匹配 / 文字与翻译；`bridgeDry=1` 时仍可测试录音识别，识别出的系统动作只走 dry-run。没有云端配置时可随时切回本地 / 浏览器语音；下方输入框不依赖语音。
+- **云端自然语言理解（可选）**：本地规则没匹配到的口语，会在勾选“本地规则没匹配时，用云端对话模型理解自然语言”时交给云端对话模型；模型只能返回严格 JSON 动作（打开开始菜单应用 / 固定站点 / 搜索 / 找文件 / 输入 / 白名单按键 / 媒体 / 音量 / 截图 / 锁屏 / 文本），客户端与本地桥都会二次校验，**不能执行任意 shell / 脚本 / 任意 URL**；失败自动回退本地规则。模型看不懂时返回澄清问题，不会硬猜。
 - **听写**：未匹配命令的语音会追加到右侧文字并（如开启）自动翻译；命令模式下也可关闭“非命令当文本”。
 - **语音命令**（中文 / English，作用于当前前台窗口与系统）：
-  - 打开应用：`打开浏览器` / `打开记事本` / `打开计算器` / `打开文件资源管理器` / `打开设置` / `打开相机` / `打开终端` / `打开画图` / `打开 VS Code`，或 `open notepad` 等；
-  - 文字：`搜索 今天的天气`、`输入 你好世界`（用剪贴板粘贴到当前窗口）、`type hello`、`search weather`；
-  - 按键：`回车 / 确认 / 发送`、`退格 / 删除`、`复制 / 粘贴 / 剪切 / 全选 / 撤销 / 保存`、`关闭窗口`、`切换窗口 / 下一个窗口 / 上一个窗口`、`下一个标签页 / 上一个标签页`；
+  - 打开应用：`打开浏览器` / `打开记事本` / `打开计算器` / `打开文件资源管理器` / `打开设置` / `打开相机` / `打开终端` / `打开画图` / `打开 VS Code`；**任意开始菜单 / Get-StartApps 应用**，如 `打开微信`、`打开网易云音乐`、`open WeChat`；`把微信打开` / `帮我把计算器打开`；固定站点 `打开 B 站 / 百度 / YouTube / GitHub / 知乎 / 淘宝 / 京东 / 微博 / 抖音 / 小红书 / 在线翻译`；
+  - 文字 / 搜索 / 文件：`搜索 今天的天气`、`输入 你好世界`（剪贴板粘贴到当前窗口）、`找文件 预算表`（打开资源管理器搜索）、`截图 / 截屏`、`type hello`、`search weather`；
+  - 窗口 / 媒体：`最大化窗口 / 最小化窗口 / 还原窗口 / 关闭窗口`、`切换窗口 / 下一个窗口 / 上一个窗口`、`下一个标签页 / 上一个标签页`、`播放 / 暂停 / 下一首 / 上一首 / 停止播放`；
   - 系统：`最小化所有窗口 / 显示桌面`、`锁屏`、`音量增大 / 音量减小 / 静音`、`停止语音`。
-- **安全边界**：命令只能在白名单内执行（启动指定应用、打开 Bing 搜索、剪贴板粘贴文字、按键、锁屏、最小化、音量）；**不执行任意 shell / 脚本，不删除文件**；本地桥只监听 127.0.0.1；测试可传 `dryRun` 只验证不执行。语音识别与翻译不会修改系统设置。说“输入 / 搜索”前请确认当前前台窗口 / 内容。
+- **安全边界**：命令只能在白名单内执行（内置目标 / Start Menu 快捷方式 / 固定站点 / Bing 搜索 / 剪贴板粘贴文字 / 白名单按键 / 媒体 / 音量 / 锁屏 / 最小化 / 截图 / 资源管理器搜索）；**不执行任意 shell / 脚本，不删除文件，不打开任意 URL**；本地桥只监听 127.0.0.1；测试可传 `dryRun` 只验证不执行。云端模型只输出动作 JSON，客户端与本地桥都会二次校验；语音识别与翻译不会修改系统设置。说“输入 / 搜索”前请确认当前前台窗口 / 内容。
 - **低置信度保护**：本地 SAPI 对很短的口令可能识别不准；置信度低于约 25% 的命令**不会执行**（界面会提示重说或用输入框），避免误锁屏 / 误关闭窗口。
-- 工作台保持打开、把 MOS 窗口最小化后，**本地 Windows 语音**仍能继续（本地桥与 PowerShell 识别器独立运行）；浏览器语音在隐藏页的行为取决于浏览器；关闭工作台或停止聆听会结束识别。
+- 工作台保持打开、把 MOS 窗口最小化后，**本地 Windows 语音**仍能继续（本地桥与 PowerShell 识别器独立运行）；云端语音依赖页面与麦克风，最小化 / 隐藏时浏览器可能暂停音频；浏览器语音在隐藏页的行为取决于浏览器；关闭工作台或停止聆听会结束识别。
 
 ### 文字与翻译
 
@@ -423,7 +430,8 @@ MOS/
 │  ├─ live2d-library.js           模型库：文件夹递归扫描、按模型引用收集文件、目录句柄 / 本机路径记忆
 │  ├─ live2d-local.js             本机文件夹浏览 / 扫描 / token 读取（Node 侧，只给本地 server.mjs 用）
 │  ├─ remote-camera.js            手机无线摄像头 PC 端：配对 / 信令 / WebRTC / 重连状态
-│  ├─ accessibility.js / .css     无障碍沟通：手语 / 口型词库、语音转写、翻译、语音控电脑
+│  ├─ accessibility.js / .css     无障碍沟通：手语 / 口型词库、云端语音 / 指令 / 手语、翻译、语音控电脑
+│  ├─ ai-proxy.js                 云端大模型代理（OpenAI 兼容 ASR / 对话 / 视觉；仅回环 + 同源）
 │  ├─ particles.js / particles.css 独立粒子库模块（懒加载，离开即销毁）
 │  ├─ pages.js                    页面注册表（控制台 / Live2D / 粒子库）
 │  └─ services/
@@ -452,7 +460,7 @@ MOS/
 - **全局指向环**：页面 → 本地桥 WS（overlay 状态，含 `dwell` 悬停进度）→ UDP 8769 → Python 悬浮窗；移动 / 悬停 / 按压 / 点击 / 进度期间约 60fps、静止 30fps；`test/global-pointer.mjs` 与 `test/system-dwell.mjs` 用 dry-run 验证状态机、残差与任意软件悬停点击；离开系统 / 鼠标预设时 `shutdown` 结束 Python 进程。
 - **系统唤醒手势**：`src/services/wake-gesture.js` 纯函数识别“张掌 + 另手食指下指点向掌心”；`main.js` 的 `updateSystemWakeGesture()` 负责 0.32 秒驻留、按住防重复、移开后 0.24 秒重新武装，触发时切“系统”预设并按需打开全局指向环、切回控制台；`test/wake-gesture.mjs` 覆盖。
 - **手机摄像头**：`server.mjs` 提供 `POST /remote-pair`、`GET /remote-info`、`GET /remote-qr` 与 WS `/remote-ws`（HTTP 4173 PC + HTTPS 4174 手机）；`remote/` 手机页作为 offerer，PC `src/remote-camera.js` 作为 answerer；PC 拿到 `MediaStream` 后走原有 `video.srcObject` + 轨道泵 + Worker。证书自动生成到 `.certs/`，`selfsigned` + `qrcode` 为仅有的新增依赖。局域网信令中继会把 `.local` mDNS 候选重写为真实局域网 IP（仅当手机从局域网 IP 连入；不引入 STUN/TURN），多网卡时配对弹窗可切换地址。
-- **无障碍沟通**：`src/accessibility.js` 是独立工作台模块；手部 / 口部特征做成 52 / 17 维本地 kNN；语音经本地桥 `{type:'voice'}` 启动 `scripts/voice_listen.ps1`（Windows `System.Speech`，离线）或走浏览器 Web Speech；语音命令经 `{type:'system'}` 在 `bridge/system.ps1` 白名单执行（启动应用 / 搜索 / 剪贴板输入 / 锁屏 / 最小化 / 音量）或映射到按键动作；翻译经本机 `POST /translate` 代理（MyMemory，可选）或内置短语库。详情 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
+- **无障碍沟通**：`src/accessibility.js` 是独立工作台模块；手部 / 口部特征做成 52 / 17 维本地 kNN；**云端优先**：浏览器录音 / 截帧 / 指令文本经 `src/ai-proxy.js` 的 `/api/ai/*` 转发到用户填写的 OpenAI 兼容接口（语音 `/audio/transcriptions`、对话 `/chat/completions`、视觉多图；Key 只存本机 / 环境变量，仅回环 + 同源）；本地回退为 `scripts/voice_listen.ps1`（Windows `System.Speech`）与浏览器 Web Speech；语音命令经 `{type:'system'}` 在 `bridge/system.ps1` 白名单执行（内置应用 / Start Menu 任意应用 / 固定站点 / 搜索 / 找文件 / 剪贴板输入 / 截图 / 锁屏 / 最小化 / 音量 / 媒体）或映射到按键动作；翻译经本机 `POST /translate` 代理（MyMemory，可选）或内置短语库。详情 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
 
 ## 测试
 
@@ -485,7 +493,8 @@ node test/multiface.mjs           # 同框两张脸
 node test/remote-camera.mjs       # 手机无线摄像头：服务 / HTTPS / 二维码 / 配对 / WebRTC / 前后摄 / 断线 / 降级
 node test/remote-mdns.mjs         # 局域网摄像头修复：手机 / 电脑 mDNS 候选 → 局域网 IP 重写（真实局域网 IP 的 WSS 客户端）
 node test/remote-ui.mjs           # 手机无线摄像头 UI 端到端：选择 → 配对弹窗 → 多网卡切换 → 手机页 → 开始捕捉 → 断开 / 取消
-node test/accessibility.mjs       # 无障碍沟通：命令解析 / 离线翻译 / kNN、手语与口型录入识别、语音命令 dry-run、摄像头与预设恢复
+node test/accessibility.mjs       # 无障碍沟通：命令解析 / 云端规划与手语结果解析 / WAV / 离线翻译 / kNN、手语与口型录入识别、语音命令 dry-run、摄像头与预设恢复
+node test/ai-cloud.mjs            # 无障碍云端大模型：mock OpenAI 兼容上游 → 代理 / 云端语音 → 指令 dry-run / 云端手语 6 帧 / 配置回退
 node test/latency.mjs             # 响应与内存：融合面部抽样 / 鼠标快速跟随 / 叠加层 DPR / Worker 循环后的堆增长
 node test/media-latency.mjs       # 影音延迟：旧 spawn 路径 vs 常驻助手热路径（实测 ~540ms → ~16ms）；助手 + 圆环 ~96MB → 0MB 释放
 node test/voice-sidecar.mjs      # 本地 SAPI 语音：TTS 生成 WAV → voice_listen.ps1 识别（不需要麦克风）
@@ -511,7 +520,7 @@ node test/bridge-gestures.mjs     # 手势 → 桥 → ack 端到端（dry-run�
 - **第三方组件**：MediaPipe（Apache-2.0，保留 `LICENSE` + `NOTICE`）、Kalidokit（MIT）、`qrcode` / `selfsigned` / `ws` 等 npm 依赖、可选的本机 Python `pywebview` / `Pillow`、Windows `System.Speech` 语音识别；无障碍文档中列出的 Geo-Sign、sign.mt、LipNet、VSDLM、AV-HuBERT、Vosk、Argos Translate 等只是参考项目，未随仓库分发，各自遵守其许可。完整清单与版权信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - **不随仓库分发**：Live2D Cubism Core、Live2D 框架 bundle（`vendor/live2d*`）、Live2D 示例 / 用户模型、测试视频与图片（`test/assets/`）、`.certs/` 自签名证书、用户 profile / 日志。Live2D 的运行时、框架与模型受 Live2D 自己的许可约束，使用 / 再分发前请先确认；本地放置方式见 [docs/LIVE2D_SETUP.md](docs/LIVE2D_SETUP.md)。
 - **手机摄像头**：单手机、局域网、WebRTC 点对点；不经过云端，不录制；配对 token 一次性；自签名证书只在本机局域网使用。
-- **无障碍沟通**：手语 / 口型特征与词库只存本机；本地语音离线；在线翻译默认开启（文本发给 MyMemory，可关闭）；语音命令白名单执行、无任意 shell；详见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
+- **无障碍沟通**：手语 / 口型特征与词库只存本机；**云端接口为显式选择**：只有填写并保存 OpenAI 兼容地址后，语音音频、指令文本、手语截帧才会发往该服务；Key 存本机浏览器 `localStorage`（或服务端环境变量），不上传仓库 / 不写日志；不配置时回退本地 SAPI / 浏览器语音 / 内置手势；在线翻译默认开启（文本发给 MyMemory，可关闭）；语音命令白名单执行、无任意 shell；详见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
 - **更多说明**：仓库包含 / 排除什么、商用与二次分发注意、常见问题，都写在 [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md)。
 - 克隆后 `npm install` 即可运行控制台、双手应用内指向 / 悬停单击、系统指向 / 全局指向环、空气鼠标、影音控制、手机无线摄像头、粒子库；Live2D 需按 setup 文档补本地运行时与模型。欢迎提 Issue / PR；请勿提交 Live2D 运行时 / 模型、私人模型、配对二维码、证书或任何密钥。
 
@@ -527,7 +536,7 @@ node test/bridge-gestures.mjs     # 手势 → 桥 → ack 端到端（dry-run�
 - **Live2D**：需要本地 Cubism Core / 框架 / 模型；自动映射覆盖 20 个常用面部 / 头部 / 身体摆动角色，不覆盖肩 / 手臂、eye form / tear / sweat 等模型专属参数；moc2 的参数目录在加载瞬间不完整，非标准参数依赖 `cdi3` / 别名 / 语义词根模糊匹配；如果模型 moc 本身没有眼睛 / 嘴部参数（只有固定表情，例如某些只含头 / 身体 / 衣服参数的 moc2 角色），闭眼 / 张嘴无法生效——状态栏会明确提示，这类模型需要换带完整眼睛 / 嘴部参数的模型；映射期间动作（含 idle）对已映射角色的曲线会被覆盖，播放动作时未映射的身体 / 手臂仍会播放；表情代码块保留在映射之后叠加。**待机表演 / 点击互动**：自动待机动作、环视与随机表情只使用模型自带的动作组 / 表情；没有 `Idle` 组时退化为第一个动作组，没有表情文件时只保留动作 / 看向 / 拖动；点击命中区域优先用模型自己的 `HitAreas` / `hit_areas`，没有时按位置推断头 / 身体并用开心 / 挥手等动作兜底；仍没有可用动作时只显示提示（快捷按钮可触发前 5 个非待机动作）；点击动作可能播放模型自带的音效（需要浏览器允许自动播放；测试 / 无音频设备时静默）；长按抚摸的害羞 / 开心表情只在无人脸时叠加；同一时刻只保留一个模型；拖动位置 / 缩放倍率在换模型后复位，窗口尺寸变化时保留当前缩放。**缩放 / 清晰度**：画布按设备像素比渲染（最高 2.5 倍，贴图线性采样），在 1.5 倍 / 2 倍系统缩放下不再按 1x 拉伸；放大范围 50%–600%，超过模型贴图原生分辨率的部分仍会模糊（受素材限制，不是渲染分辨率问题）；100% 以下为等比缩小，不会提升细节。**模型库**：桌面版默认用应用内文件夹浏览器（本机 API 只允许回环 + 同源，`/api/local/live2d/*`；文件读取受扫描 token + 根目录限制）；本机文件夹按路径记住，重启后自动重扫，不需要授权；原生“系统选择器”仍使用 File System Access API + IndexedDB（不支持时回退 `<input webkitdirectory>`，重启后要重选；桌面 WebView2 自动允许 `FileReadWrite`，普通浏览器仍会询问）；静态托管 / 非本机访问没有本机 API 时会自动回退原生选择；本机文件夹被移动 / 删除后显示“路径不可用”；只读取模型 JSON 引用的文件，若模型把资源放在所选文件夹之外（例如只选了 `haru` 子文件夹而 Tap 音效在 `../shizuku/sounds`）会缺少跨目录音效，建议选包含模型的上级总文件夹；模型自身缺 moc / 贴图 / 动作等必需文件时会在卡片上标“加载失败”并给出原因；中文 / 空格路径会在加载时自动重映射，但仅针对模型实际引用的文件；扫描最多 8 层 / 300 个模型并跳过依赖目录；目录句柄只存在本机 IndexedDB，不上传。
 - **粒子库**：WebGL 不可用时显示降级提示；高密度 + 高分屏下仍可能占用较多 GPU；离开页面会自动释放资源。手势 / 面部互动需要摄像头（本地或手机无线摄像头）并开启捕捉；最多两只手，面部取第一张脸；张嘴触发带约 0.35 阈值与 220ms 限频；不显示摄像头画面，只显示粒子反馈；外部没有“手势 / 面部”输入时仍可用鼠标 / 触摸。
 - **手机无线摄像头（局域网）**：仅支持单手机、同一局域网、WebRTC P2P；需要手机信任本机自签名证书；手机切后台 / 锁屏 / 离开 Wi-Fi 会断开，当前需重新扫码配对；不支持跨公网 / 多手机 / 中继；iOS Safari 对自签名 WSS 可能有限制。手机与电脑之间不经过云端。连不上时优先检查：Windows 防火墙是否允许 Node.js 访问专用网络、手机与电脑是否同一 Wi-Fi 且未开 AP 隔离 / 访客网络、VPN 是否改变路由；电脑多网卡时在二维码下方切换备用地址或设 `REMOTE_CAMERA_HOST`。服务端已把 `.local` mDNS 候选重写为局域网 IP，但路由器 AP 隔离 / 防火墙拦截仍无法绕过。
-- **无障碍沟通**：内置词库是 **7 个基础手势词（+1–5 指数字兜底）+ 5 个口型音节 + 40 个常用词卡**（手势是标准手型到词的沟通约定，口型音节是嘴型到字的辅助），不是通用 CSL / ASL 手语或通用读唇；自定义词库（kNN）只认录过的词；两者都不做句级手语语法翻译。通用 CSL / ASL 句子翻译和通用无声读唇需要训练数据集与大模型，未内置，见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。本地语音依赖 Windows 已装识别器（本机 zh-CN；英文需装 en-US 语音识别）；浏览器语音依赖网络；语音命令可能误识别，先确认前台窗口；输入命令会覆盖剪贴板；不执行任意 shell / 不删文件。在线翻译默认开启（可关闭），文本会发给 MyMemory；离线短语库覆盖有限；翻译仅供参考，高风险场景请用专业翻译。
+- **无障碍沟通**：内置词库是 **7 个基础手势词（+1–5 指数字兜底）+ 5 个口型音节 + 40 个常用词卡**（手势是标准手型到词的沟通约定，口型音节是嘴型到字的辅助），不是通用 CSL / ASL 手语或通用读唇；自定义词库（kNN）只认录过的词；两者都不做句级手语语法翻译。**云端手语识别是实验功能**：通用视觉模型零样本识别 CSL / ASL 准确率有限（研究显示远低于专用模型），提示词要求低置信度 / “不确定”时不写入；不能当专业翻译。通用 CSL / ASL 句子翻译和通用无声读唇需要专用训练数据集与大模型，未内置，见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。云端语音依赖用户提供的 OpenAI 兼容服务（默认预设 / 地址 / 模型可由用户修改，服务端不可达或 Key 失效时会报错并回退本地）；本地语音依赖 Windows 已装识别器（本机 zh-CN；英文需装 en-US 语音识别）；浏览器语音依赖网络；麦克风需在 127.0.0.1 / localhost 安全上下文；云端语音在页面最小化 / 隐藏时可能被浏览器暂停；语音命令可能误识别，先确认前台窗口；输入命令会覆盖剪贴板；不执行任意 shell / 不删文件。在线翻译默认开启（可关闭），文本会发给 MyMemory；离线短语库覆盖有限；翻译仅供参考，高风险场景请用专业翻译。
 - **无边框外壳**：仅 Windows；当前从源码运行，不含 exe 安装包；Chrome 备用方案无自定义窗口按钮。
 - **Live2D / 媒体素材**：本仓库不附带官方模型与用户模型；测试中 Live2D 相关项需按 setup 文档准备素材。
 
@@ -541,6 +550,6 @@ node test/bridge-gestures.mjs     # 手势 → 桥 → ack 端到端（dry-run�
 - qrcode（MIT）、selfsigned（MIT）：手机无线摄像头的二维码与局域网自签名 HTTPS。
 - Pillow（HPND）：全局指向环悬浮窗绘制（本机 Python 安装，不随仓库分发）。
 - WebRTC（W3C / IETF）：手机与电脑局域网点对点视频；Python + Win32 Layered Window：屏幕级点击穿透圆环。
-- Windows `System.Speech`（SAPI）：本地中文 / 英文语音识别；浏览器 Web Speech API：可选在线语音；MyMemory：可选在线翻译服务；无障碍开源参考项目见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
+- Windows `System.Speech`（SAPI）：本地中文 / 英文语音识别（回退）；浏览器 Web Speech API：可选在线语音；**用户自填的 OpenAI 兼容云端服务**：语音识别 / 指令理解 / 手语视觉识别（可选，由用户自行选择服务商与模型，默认不携带任何 Key；请求经本机 `/api/ai/*` 代理）；MyMemory：可选在线翻译服务。开源参考与借鉴项目（Rhasspy / voice2json 的意图模板、Open Interpreter / OpenAdapt 的审批与验证思路、sign.mt / Geo-Sign / SignSpeak 等手语参考、sherpa-onnx / openWakeWord 本地语音思路）见 [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)。
 - 界面风格参考 [U1s1-king/king.github.io](https://github.com/U1s1-king/king.github.io) 的粉白配色、衬线标题与圆角卡片，未复制其代码。
 - 感谢所有开源动捕 / 虚拟形象项目的探索；MOS 的页面已精简为控制台、Live2D 与粒子库。

@@ -2,7 +2,16 @@
 // 模型文件夹只在本机浏览器读取：把 model JSON 中的相对路径替换成 Blob URL 后交给 pixi-live2d-display
 // 只打包 Kalidokit（MIT），不再引入 three / three-vrm 等 VRM 依赖
 import { Kalidokit } from '../vendor/kalidokit.js';
-import { collectModelFilePaths, isModelJsonPath, modelKindFromPath, modelNameFromPath, resolveModelRef } from './live2d-library.js';
+import {
+  collectModelFilePaths,
+  isModelJsonCandidatePath,
+  isModelJsonPath,
+  looksLikeModelJson,
+  modelDisplayNameFromJson,
+  modelKindFromJson,
+  modelKindFromPath,
+  resolveModelRef,
+} from './live2d-library.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ASSET_RE = /\.(moc3?|png|jpe?g|webp|json|mp3|wav|ogg|motion3\.json|exp3\.json|physics3\.json|pose3\.json|cdi3\.json)$/i;
@@ -2137,12 +2146,35 @@ export async function buildModelFromFiles(files, opts = {}) {
     if (!map.has(wanted)) throw new Error(`没有找到所选模型：${wanted}`);
     modelPath = wanted;
   } else {
-    // 优先 moc3；再找其它模型 JSON（model.json / model3.json / *.model.json / *.model3.json）
+    // 优先 moc3；再找其它标准命名的模型 JSON（model.json / model3.json / *.model.json / *.model3.json）
     modelPath = keys.find((k) => modelKindFromPath(k) === 4);
     if (!modelPath) modelPath = keys.find((k) => isModelJsonPath(k));
-    if (!modelPath) throw new Error('文件夹里没有找到模型 JSON（model3.json / model.json / *.model3.json / *.model.json）');
+    if (!modelPath) {
+      // 任意命名的模型定义（如 rem.json）：按内容判断；标准命名优先级更高，其次优先 moc3
+      const candidates = keys
+        .filter((k) => isModelJsonCandidatePath(k) && !isModelJsonPath(k))
+        .sort((a, b) => {
+          const da = a.split('/').length;
+          const db = b.split('/').length;
+          return da !== db ? da - db : a.localeCompare(b);
+        });
+      let moc2Path = '';
+      for (const k of candidates) {
+        let parsedCandidate;
+        try {
+          parsedCandidate = JSON.parse(await map.get(k).text());
+        } catch {
+          continue;
+        }
+        if (!looksLikeModelJson(parsedCandidate)) continue;
+        if (modelKindFromJson(k, parsedCandidate) === 4) { modelPath = k; break; }
+        if (!moc2Path) moc2Path = k;
+      }
+      if (!modelPath) modelPath = moc2Path;
+    }
+    if (!modelPath) throw new Error('文件夹里没有找到模型 JSON（model3.json / model.json / *.model3.json / *.model.json，或内容为模型定义的自定义命名 JSON）');
   }
-  const kind = modelKindFromPath(modelPath);
+  const standardModelPath = isModelJsonPath(modelPath);
   const baseDir = dirname(modelPath);
   const modelFile = map.get(modelPath);
   let parsed;
@@ -2151,6 +2183,28 @@ export async function buildModelFromFiles(files, opts = {}) {
   } catch {
     throw new Error('模型 JSON 解析失败');
   }
+  if (!standardModelPath && !looksLikeModelJson(parsed)) {
+    throw new Error(wanted ? '所选 JSON 不是有效的模型定义' : '文件夹里没有找到模型 JSON');
+  }
+  const kind = modelKindFromJson(modelPath, parsed);
+  // pixi-live2d-display 的文件夹 FileLoader 只把文件名以 model.json / model3.json 结尾的文件当作设置：
+  // 任意命名的模型（如 rem.json）在交给运行时前使用同目录下的 *model*.json 别名，相对引用保持不变；
+  // 对外的 modelPath 和原文件不变。
+  const runtimeModelPath = (() => {
+    const parts = modelPath.split('/');
+    const name = parts.pop() || '';
+    if (/model3?\.json$/.test(name)) return modelPath;
+    const dir = parts.length ? parts.join('/') + '/' : '';
+    const stem = name.replace(/\.json$/i, '') || 'model';
+    const suffix = kind === 4 ? '.model3.json' : '.model.json';
+    let alias = dir + stem + suffix;
+    let n = 1;
+    while (map.has(alias) || alias === modelPath) {
+      alias = dir + stem + '.mos' + n + suffix;
+      n++;
+    }
+    return alias;
+  })();
   const refs = parsed.FileReferences || parsed;
   const expressions = (refs.Expressions || refs.expressions || []).map((e) => e.Name || e.name).filter(Boolean);
   const motions = Object.keys(refs.Motions || refs.motions || {});
@@ -2219,11 +2273,11 @@ export async function buildModelFromFiles(files, opts = {}) {
     }
   }
   let loaderFile = modelFile;
-  if (sanitized) {
-    loaderFile = new File([JSON.stringify(parsed)], modelFile.name, { type: 'application/json' });
+  if (sanitized || runtimeModelPath !== modelPath) {
+    loaderFile = new File([sanitized ? JSON.stringify(parsed) : modelFile], runtimeModelPath.split('/').pop(), { type: modelFile.type || 'application/json' });
     try {
       Object.defineProperty(loaderFile, 'webkitRelativePath', {
-        value: modelFile.webkitRelativePath || modelPath,
+        value: runtimeModelPath,
         configurable: true,
       });
     } catch {}
@@ -2248,16 +2302,16 @@ export async function buildModelFromFiles(files, opts = {}) {
   // 把选中的模型 JSON 放到最前，确保库的 createSettings 选中的是同一个模型。
   // 路径里含中文 / 空格等非 ASCII 段时，按模型实际引用重建一套 ASCII 安全路径（见上方说明）。
   let ordered;
-  const neededPaths = collectModelFilePaths(modelPath, parsed);
-  const allNeeded = neededPaths.length ? neededPaths : [modelPath];
+  const neededPaths = collectModelFilePaths(runtimeModelPath, parsed);
+  const allNeeded = neededPaths.length ? neededPaths : [runtimeModelPath];
   const needsAsciiRemap = allNeeded.some((p) => p.split('/').some((seg) => !isSafePathSegment(seg)));
   if (needsAsciiRemap) {
     const safeMap = new Map();
     for (const p of allNeeded) safeMap.set(p, asciiSafePath(p));
-    const newModelPath = safeMap.get(modelPath) || asciiSafePath(modelPath);
+    const newModelPath = safeMap.get(runtimeModelPath) || asciiSafePath(runtimeModelPath);
     const newBaseDir = dirname(newModelPath);
     const rewrite = (v) => {
-      const oldRel = resolveModelRef(modelPath, v);
+      const oldRel = resolveModelRef(runtimeModelPath, v);
       const nu = oldRel ? safeMap.get(oldRel) : '';
       return nu ? relativePathFrom(newBaseDir, nu) : v;
     };
@@ -2293,7 +2347,7 @@ export async function buildModelFromFiles(files, opts = {}) {
     try { Object.defineProperty(safeLoader, 'webkitRelativePath', { value: newModelPath, configurable: true }); } catch {}
     ordered = [safeLoader];
     for (const rel of allNeeded) {
-      if (rel === modelPath) continue;
+      if (rel === runtimeModelPath) continue;
       const f = map.get(rel);
       if (!f) continue;
       const sp = safeMap.get(rel);
@@ -2308,7 +2362,7 @@ export async function buildModelFromFiles(files, opts = {}) {
   return {
     files: ordered,
     kind,
-    name: modelNameFromPath(modelPath),
+    name: modelDisplayNameFromJson(modelPath, parsed),
     expressions,
     motions,
     expressionHints,
@@ -2323,7 +2377,7 @@ export async function buildModelFromFiles(files, opts = {}) {
 // 从 URL 直接加载（用于内置示例 / 自己托管模型）
 export async function buildModelFromUrl(url) {
   const cleanUrl = String(url || '').split(/[?#]/)[0];
-  const kind = modelKindFromPath(cleanUrl);
+  let kind = modelKindFromPath(cleanUrl);
   let absUrl = url;
   try { absUrl = new URL(url, location.href).href; } catch {}
   let urlPath = cleanUrl;
@@ -2337,10 +2391,12 @@ export async function buildModelFromUrl(url) {
   try {
     const text = await (await fetch(url)).text();
     const parsed = JSON.parse(text);
+    // 任意命名的 moc3 / moc2 也可能通过 URL 加载：按内容修正类型与显示名
+    kind = modelKindFromJson(urlPath, parsed);
     const refs = parsed.FileReferences || parsed;
     expressions = (refs.Expressions || refs.expressions || []).map((e) => e.Name || e.name).filter(Boolean);
     motions = Object.keys(refs.Motions || refs.motions || {});
-    name = modelNameFromPath(urlPath);
+    name = modelDisplayNameFromJson(urlPath, parsed);
     groups = Array.isArray(parsed.Groups) ? parsed.Groups : null;
     if (refs.DisplayInfo) {
       try { displayInfoUrl = new URL(refs.DisplayInfo, absUrl).href; } catch {}

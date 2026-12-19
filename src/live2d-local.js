@@ -13,11 +13,13 @@ import {
   MAX_MODELS,
   MAX_SCAN_DEPTH,
   SKIP_DIRS,
+  applyModelDisplayName,
   collectModelFilePaths,
+  isModelJsonCandidatePath,
   isModelJsonPath,
-  modelKindFromPath,
+  looksLikeModelJson,
+  modelDisplayNameFromJson,
   modelMetaFromJson,
-  modelNameFromPath,
   normalizeRelPath,
 } from './live2d-library.js';
 
@@ -209,17 +211,22 @@ export function createLive2DLocal({ projectRoot }) {
         if (!e.isFile()) continue;
         fileCount++;
         if (fileCount > MAX_SCAN_FILES) { truncated = true; return; }
-        if (!isModelJsonPath(name)) continue;
-        if (entries.length >= MAX_MODELS) { truncated = true; continue; }
+        const standard = isModelJsonPath(name);
+        if (!isModelJsonCandidatePath(relPath)) continue;
+        // 标准命名的模型文件已达上限：不再读取后续模型，保持原有读取上限
+        if (standard && entries.length >= MAX_MODELS) { truncated = true; continue; }
         try {
           const text = await readFile(join(dirAbs, name), 'utf8');
           const parsed = JSON.parse(text);
           if (!parsed || typeof parsed !== 'object') throw new Error('模型 JSON 不是对象');
+          if (!standard && !looksLikeModelJson(parsed)) continue;
+          if (entries.length >= MAX_MODELS) { truncated = true; continue; }
           const meta = { modelPath: relPath, ...modelMetaFromJson(relPath, parsed) };
-          if (!relPath.includes('/') && /^(model|model3)$/i.test(meta.name)) meta.name = basename(base);
+          applyModelDisplayName(meta, relPath, basename(base));
           entries.push(meta);
         } catch (err) {
-          errors.push({ path: relPath, error: String((err && err.message) || err) });
+          // 任意命名的 JSON 解析失败 / 不是对象：不是模型，静默忽略
+          if (standard) errors.push({ path: relPath, error: String((err && err.message) || err) });
         }
       }
     }
@@ -282,7 +289,7 @@ export function createLive2DLocal({ projectRoot }) {
         files.push({ rel, size: st.size });
       } catch { missing.push(rel); }
     }
-    return { ok: true, root: rootAbs, modelPath: mp, name: modelNameFromPath(mp), files, missing };
+    return { ok: true, root: rootAbs, modelPath: mp, name: modelDisplayNameFromJson(mp, parsed), files, missing };
   }
 
   // 读取模型引用到的单个文件；必须带有效 token 且路径位于该 token 的根目录内。

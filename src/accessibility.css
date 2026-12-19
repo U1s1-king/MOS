@@ -615,3 +615,43 @@ body.obs-mode .a11y-modal { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .a11y-entry-btn, .a11y-cta, .a11y-live-dot, .a11y-bar > i, .a11y-candidate { transition: none !important; animation: none !important; }
 }
+
+/* ---------- 云端大模型接口配置 ---------- */
+.a11y-cloud {
+  margin: 8px 0 10px;
+  padding: 8px 10px;
+  border: 1px solid #ffd9e5;
+  border-radius: 12px;
+  background: rgba(255, 250, 252, 0.9);
+}
+.a11y-cloud > summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a3452;
+  line-height: 1.5;
+}
+.a11y-cloud > summary .a11y-meta { margin-left: 6px; font-weight: 500; }
+.a11y-cloud[open] > summary { margin-bottom: 6px; }
+.a11y-cloud-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+  margin: 6px 0 8px;
+}
+.a11y-cloud-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: #8a5a6a;
+  min-width: 0;
+}
+.a11y-cloud-grid .a11y-input { width: 100%; min-width: 0; font-size: 11px; padding: 5px 7px; }
+.a11y-cloud-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.a11y-cloud-actions .a11y-meta { flex: 1 1 100%; line-height: 1.5; color: #8a5a6a; word-break: break-all; }
+.a11y-cloud-sign { margin: 8px 0 10px; }
+.a11y-cloud-sign .a11y-panel-head { margin-bottom: 4px; }
+.a11y-cloud-sign .a11y-cap-row { margin-top: 6px; }
+.a11y-cloud-sign .a11y-meta { line-height: 1.5; word-break: break-all; }
+.a11y-large .a11y-cloud-grid { grid-template-columns: 1fr; }

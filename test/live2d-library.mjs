@@ -4,10 +4,16 @@ import path from 'node:path';
 import os from 'node:os';
 import puppeteer from 'puppeteer-core';
 import {
+  applyModelDisplayName,
   collectModelFilePaths,
+  isModelJsonCandidatePath,
   isModelJsonPath,
   loadSavedRoots,
+  looksLikeModelJson,
+  modelKindFromJson,
   modelKindFromPath,
+  modelMetaFromJson,
+  modelNameFromJson,
   modelNameFromPath,
   normalizeRelPath,
   readModelFilesFromHandle,
@@ -17,14 +23,16 @@ import {
   scanDirectoryHandle,
   scanFileList,
 } from '../src/live2d-library.js';
-import { buildModelFromFiles, buildQuickReactions, friendlyMotionLabel, pickReaction } from '../src/live2d.js';
+import { buildModelFromFiles, buildModelFromUrl, buildQuickReactions, friendlyMotionLabel, pickReaction } from '../src/live2d.js';
 import { createLive2DLocal } from '../src/live2d-local.js';
 
 // Live2D 模型库回归：
 // A. 纯 Node 单元：文件夹递归扫描（moc3 + moc2 混在一个总文件夹）、跳过隐藏/依赖目录、
 //    按模型引用收集文件（含跨目录音效）、从目录句柄读文件、坏 JSON 容错；
+//    任意命名的模型 JSON（rem.json）按内容识别：原生扫描 / 目录句柄 / FileList / 本机 API / URL；
 // B. 浏览器 E2E：选择总文件夹（拖入/回退 FileList）→ 列出全部模型 → 切换；
 //    模拟 showDirectoryPicker 走目录句柄加载 / 同文件夹重复选择 / 移除文件夹；
+//    应用内本机文件夹加载任意命名的 rem.json（moc2，无 expressions）；
 //    IndexedDB 记住文件夹（用可克隆的假句柄验证存取与“没有找到模型”状态）；
 //    上次模型自动恢复（示例）；显式 ?live2d= 参数优先。
 // 只使用官方示例 Haru / Shizuku；私有模型不参与测试、不出现在输出里。
@@ -92,6 +100,35 @@ function makeMockRoot(dir) {
     async requestPermission() { return 'granted'; },
   };
   return root;
+}
+
+// 用磁盘上的临时目录递归构造目录句柄，模拟 File System Access API（用于任意命名模型 JSON 的扫描测试）
+function makeDiskHandle(abs, name) {
+  const entries = fs.readdirSync(abs, { withFileTypes: true });
+  const makeFile = (p, n) => ({ kind: 'file', name: n, async getFile() { return new File([fs.readFileSync(p)], n); } });
+  const handle = {
+    kind: 'directory', name,
+    async *entries() {
+      for (const e of entries) {
+        if (e.isDirectory()) yield [e.name, makeDiskHandle(path.join(abs, e.name), e.name)];
+        else yield [e.name, makeFile(path.join(abs, e.name), e.name)];
+      }
+    },
+    async getDirectoryHandle(n) {
+      const hit = entries.find((e) => e.isDirectory() && e.name === n);
+      if (!hit) throw new Error('NotFound: ' + n);
+      return makeDiskHandle(path.join(abs, n), n);
+    },
+    async getFileHandle(n) {
+      const hit = entries.find((e) => e.isFile() && e.name === n);
+      if (!hit) throw new Error('NotFound: ' + n);
+      return makeFile(path.join(abs, n), n);
+    },
+    async isSameEntry(other) { return other === handle; },
+    async queryPermission() { return 'granted'; },
+    async requestPermission() { return 'granted'; },
+  };
+  return handle;
 }
 
 // ---------- A. 纯 Node 单元 ----------
@@ -358,6 +395,167 @@ const lEmpty = await localApi.scan(lEmptyDir);
 assert.ok(lEmpty.ok && lEmpty.entries.length === 0);
 assert.equal((await localApi.scan(path.join(localTmp, 'no-such-dir'))).ok, false);
 fs.rmSync(localTmp, { recursive: true, force: true });
+
+// 任意命名的模型 JSON（rem.json）：moc2 + textures / physics / pose / motions，无 expressions。
+// 全部使用通用占位数据；不引入私有模型或私有模型名。
+const customTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-rem-json-'));
+const remPackDir = path.join(customTmp, 'pack');
+const remMotionsDir = path.join(remPackDir, 'motions');
+fs.mkdirSync(remMotionsDir, { recursive: true });
+const remJson = {
+  name: 'custom-rem',
+  model: 'model.moc',
+  textures: ['texture_00.png'],
+  physics: 'physics.json',
+  pose: 'pose.json',
+  motions: {
+    idle: [{ file: 'motions/idle.mtn' }],
+    tap_body: [{ file: 'motions/tap.mtn' }],
+  },
+};
+fs.writeFileSync(path.join(remPackDir, 'rem.json'), JSON.stringify(remJson));
+for (const [rel, text] of [
+  ['model.moc', 'MOC'], ['texture_00.png', 'PNG'], ['physics.json', '{}'], ['pose.json', '{}'],
+  ['motions/idle.mtn', 'MTN'], ['motions/tap.mtn', 'MTN'],
+]) fs.writeFileSync(path.join(remPackDir, rel), text);
+// 非模型 / 明显素材 JSON：应静默忽略（不报错、不作为模型）
+fs.writeFileSync(path.join(remPackDir, 'config.json'), '{"foo":"bar"}');
+fs.writeFileSync(path.join(remPackDir, 'broken.json'), '{bad');
+fs.writeFileSync(path.join(remPackDir, '.hidden.json'), JSON.stringify(remJson));
+fs.writeFileSync(path.join(remPackDir, 'custom.user.json'), JSON.stringify(remJson));
+fs.writeFileSync(path.join(remPackDir, 'custom.exp.json'), JSON.stringify(remJson));
+fs.writeFileSync(path.join(remMotionsDir, 'extra.json'), JSON.stringify(remJson));
+// 标准命名的坏 JSON：仍应报告解析错误
+const brokenPackDir = path.join(customTmp, 'broken-pack');
+fs.mkdirSync(brokenPackDir, { recursive: true });
+fs.writeFileSync(path.join(brokenPackDir, 'broken.model.json'), '{bad json');
+
+// 命名 / 内容识别规则
+assert.equal(isModelJsonPath('rem.json'), false, 'rem.json 不走标准命名，改由内容识别');
+assert.equal(modelKindFromPath('rem.json'), 2, '非 model3 路径按 moc2 识别');
+assert.equal(isModelJsonCandidatePath('pack/rem.json'), true);
+assert.equal(isModelJsonCandidatePath('pack/config.json'), true, '普通命名 JSON 只是候选，读取后再按内容判断');
+for (const name of ['a.exp.json', 'a.exp3.json', 'a.motion3.json', 'a.physics.json', 'a.physics3.json', 'a.pose.json', 'a.pose3.json', 'a.cdi3.json', 'a.settings.json', 'a.user.json']) {
+  assert.equal(isModelJsonCandidatePath('pack/' + name), false, `明显不是模型的 JSON 不应读取：${name}`);
+}
+assert.equal(isModelJsonCandidatePath('pack/.hidden.json'), false, '隐藏文件不探测');
+assert.equal(isModelJsonCandidatePath('pack/motions/extra.json'), false, '已知素材目录里的 JSON 不探测');
+assert.equal(isModelJsonCandidatePath('pack/sub/physics/a.json'), false, '已知素材目录里的 JSON 不探测（嵌套）');
+assert.equal(isModelJsonCandidatePath('pack/sub/rem.json'), true);
+assert.equal(looksLikeModelJson(remJson), true, '带 model + textures/motions/physics/pose 的 moc2 应按内容识别');
+assert.equal(looksLikeModelJson({ model: 'x.moc', textures: [] }), true, '有 model 且带素材字段即可（空数组也算字段存在）');
+assert.equal(looksLikeModelJson({ model: 'x.moc' }), false, '只有 model 字段、没有任何素材字段不足以判定为模型');
+assert.equal(looksLikeModelJson({ model: 'x.moc', pose: null }), false, '值为 null 的可选字段不算存在');
+assert.equal(looksLikeModelJson({ foo: 'bar' }), false);
+assert.equal(looksLikeModelJson([]), false);
+assert.equal(looksLikeModelJson({ Version: 3, FileReferences: { Moc: 'x.moc3', Textures: ['t.png'] } }), true, 'moc3 按 FileReferences 识别');
+assert.equal(modelKindFromJson('pack/rem3.json', { Version: 3, FileReferences: { Moc: 'x.moc3' } }), 4, '任意命名的 moc3 也按内容判为 moc3');
+
+const remMeta = modelMetaFromJson('pack/rem.json', remJson);
+assert.equal(remMeta.name, 'custom-rem', '模型 JSON 自带 name 时用于 modelMetaFromJson');
+assert.equal(remMeta.kind, 2);
+assert.equal(remMeta.motionCount, 2);
+assert.equal(remMeta.expressionCount, 0);
+assert.equal(modelNameFromPath('pack/rem.json'), 'rem', '自定义命名模型 JSON 的兜底显示名用去掉 .json 的文件名');
+assert.equal(modelNameFromJson('pack/rem.json', { ...remJson, name: '  ' }), 'rem', 'name 为空白时回退文件名');
+assert.equal(modelMetaFromJson('pack/model.json', { model: 'm.moc', textures: ['t.png'] }).name, 'pack', '通用 model.json 无 name 时用父文件夹名');
+// 扫描 / 加载时的显示名：通用 model.json 仍用文件夹名；自定义命名与其它文件用 JSON name
+const displayName = (modelPath, parsed, rootName = '') => applyModelDisplayName({ modelPath, ...modelMetaFromJson(modelPath, parsed) }, modelPath, rootName).name;
+assert.equal(displayName('pack/rem.json', remJson), 'custom-rem');
+assert.equal(displayName('pack/model.json', { name: 'json-name', model: 'm.moc', textures: ['t.png'] }), 'pack', '通用 model.json 扫描时保留父文件夹名');
+assert.equal(displayName('model.json', { name: 'json-name', model: 'm.moc', textures: ['t.png'] }, 'my-folder'), 'my-folder', '直接选中模型文件夹时保留根文件夹名覆盖');
+assert.equal(displayName('model.json', { name: 'json-name', model: 'm.moc', textures: ['t.png'] }), 'model', '无根文件夹信息时通用 model.json 回退原有规则');
+
+// 只读资源收集：rem.json 的贴图 / 物理 / 姿势 / 动作都应收集；没有 expressions
+const remRefs = collectModelFilePaths('pack/rem.json', remJson);
+assert.deepEqual(remRefs, [
+  'pack/rem.json', 'pack/model.moc', 'pack/physics.json', 'pack/pose.json', 'pack/texture_00.png',
+  'pack/motions/idle.mtn', 'pack/motions/tap.mtn',
+]);
+assert.equal(remRefs.some((p) => p.includes('expressions')), false);
+
+// 原生扫描（应用内文件夹浏览器后端）：找到 rem.json；只对标准命名的坏 JSON 报错
+const remLocalScan = await localApi.scan(customTmp);
+assert.ok(remLocalScan.ok && remLocalScan.token);
+assert.deepEqual(remLocalScan.entries.map((e) => e.modelPath), ['pack/rem.json'], '原生扫描应找到任意命名的 rem.json');
+const remEntry = remLocalScan.entries[0];
+assert.equal(remEntry.name, 'custom-rem');
+assert.equal(remEntry.kind, 2);
+assert.equal(remEntry.motionCount, 2);
+assert.equal(remEntry.expressionCount, 0);
+assert.equal(remLocalScan.errors.length, 1, '只有标准命名的坏 JSON 报错；非模型 JSON 静默忽略');
+assert.ok(remLocalScan.errors[0].path.endsWith('broken.model.json'));
+assert.equal(remLocalScan.errors.some((e) => /config\.json|broken\.json|extra\.json|hidden/.test(e.path)), false, '非模型 JSON 不应出现在错误里');
+const remFilesInfo = await localApi.modelFiles(remLocalScan.token, remEntry.modelPath);
+assert.ok(remFilesInfo.ok && remFilesInfo.missing.length === 0, JSON.stringify(remFilesInfo));
+assert.deepEqual(remFilesInfo.files.map((f) => f.rel), remRefs, '本机 API 只读文件清单应覆盖 rem.json 的全部引用');
+assert.equal(remFilesInfo.name, 'custom-rem');
+
+// 目录句柄扫描 + 显式 rem.json 的 readModelFilesFromHandle
+const remHandleRoot = makeDiskHandle(customTmp, 'rem-fixture');
+const remHandleScan = await scanDirectoryHandle(remHandleRoot);
+assert.deepEqual(remHandleScan.entries.map((e) => e.modelPath), ['pack/rem.json'], '目录句柄扫描应找到 rem.json');
+assert.equal(remHandleScan.entries[0].name, 'custom-rem');
+assert.equal(remHandleScan.entries[0].kind, 2);
+assert.equal(remHandleScan.entries[0].motionCount, 2);
+assert.equal(remHandleScan.entries[0].expressionCount, 0);
+assert.equal(remHandleScan.errors.length, 1);
+assert.ok(remHandleScan.errors[0].path.endsWith('broken.model.json'));
+const remHandleRead = await readModelFilesFromHandle(remHandleRoot, remHandleScan.entries[0]);
+assert.equal(remHandleRead.missing.length, 0);
+assert.deepEqual(remHandleRead.files.map((f) => f.webkitRelativePath), remRefs);
+const remStringRead = await readModelFilesFromHandle(remHandleRoot, 'pack/rem.json');
+assert.equal(remStringRead.missing.length, 0, '显式传入 rem.json 作为 modelPath 时不应被 isModelJsonPath 拦下');
+assert.deepEqual(remStringRead.files.map((f) => f.webkitRelativePath), remRefs);
+
+// FileList 扫描（拖拽 / <input webkitdirectory>）
+const remListFiles = listFiles(customTmp).map((rel) => {
+  const abs = path.join(customTmp, rel);
+  return Object.assign(new File([fs.readFileSync(abs)], path.basename(rel)), { relPath: rel });
+});
+const remFileScan = await scanFileList(remListFiles);
+assert.deepEqual(remFileScan.entries.map((e) => e.modelPath), ['pack/rem.json'], 'FileList 扫描应找到 rem.json');
+assert.equal(remFileScan.entries[0].name, 'custom-rem');
+assert.equal(remFileScan.entries[0].kind, 2);
+assert.equal(remFileScan.entries[0].motionCount, 2);
+assert.equal(remFileScan.entries[0].expressionCount, 0);
+assert.equal(remFileScan.errors.length, 1);
+assert.ok(remFileScan.errors[0].path.endsWith('broken.model.json'));
+assert.equal(remFileScan.modelCount, 1, '非模型 JSON 不应计入模型数量');
+
+// 未显式提供 modelPath 的 buildModelFromFiles（拖入文件）也应识别 rem.json
+const remPackFiles = remListFiles.filter((f) => f.relPath.startsWith('pack/'));
+const builtRem = await buildModelFromFiles(remPackFiles);
+assert.equal(builtRem.kind, 2);
+assert.equal(builtRem.modelPath, 'pack/rem.json');
+assert.equal(builtRem.name, 'custom-rem');
+assert.equal(builtRem.motions.length, 2);
+assert.equal(builtRem.expressions.length, 0);
+assert.equal(builtRem.modelPath, 'pack/rem.json', '对外的 modelPath 保持用户原始文件名');
+assert.equal(builtRem.files[0].webkitRelativePath, 'pack/rem.model.json', '交给运行时的设置文件用 *model*.json 别名，pixi 文件夹加载器才能识别');
+const builtRemExplicit = await buildModelFromFiles(remPackFiles, { modelPath: 'pack/rem.json' });
+assert.equal(builtRemExplicit.kind, 2);
+assert.equal(builtRemExplicit.modelPath, 'pack/rem.json');
+assert.equal(builtRemExplicit.name, 'custom-rem');
+// 中文目录 + 任意命名：别名与 ASCII 安全路径同时生效
+const remCjkFiles = remPackFiles.map((f) => Object.assign(new File([f], f.name, { type: f.type }), { relPath: f.relPath.replace(/^pack\//, '中文/01/') }));
+const builtRemCjk = await buildModelFromFiles(remCjkFiles);
+assert.equal(builtRemCjk.modelPath, '中文/01/rem.json');
+assert.equal(builtRemCjk.kind, 2);
+assert.equal(builtRemCjk.name, 'custom-rem');
+assert.ok(builtRemCjk.files.every((f) => /^[\x20-\x7E]+$/.test(f.webkitRelativePath)), '中文路径下的任意命名模型也应交给运行时 ASCII 安全路径');
+assert.ok(builtRemCjk.files[0].webkitRelativePath.endsWith('.model.json'), '中文路径下也应使用 *model*.json 别名');
+// URL 加载路径：任意命名的 moc2 / moc3 按内容识别类型与显示名（用 data URL，不依赖服务器文件）
+const remDataUrl = 'data:application/json,' + encodeURIComponent(JSON.stringify(remJson));
+const builtUrl = await buildModelFromUrl(remDataUrl);
+assert.equal(builtUrl.kind, 2);
+assert.equal(builtUrl.name, 'custom-rem');
+assert.equal(builtUrl.motions.length, 2);
+const moc3DataUrl = 'data:application/json,' + encodeURIComponent(JSON.stringify({ Version: 3, FileReferences: { Moc: 'x.moc3', Textures: ['t.png'] }, name: 'custom-moc3' }));
+const builtUrl3 = await buildModelFromUrl(moc3DataUrl);
+assert.equal(builtUrl3.kind, 4, '任意命名的 moc3 通过 URL 加载时按 FileReferences 判为 moc3');
+assert.equal(builtUrl3.name, 'custom-moc3');
+fs.rmSync(customTmp, { recursive: true, force: true });
 
 // Node 下没有 IndexedDB 时应安全降级，不抛错
 assert.deepEqual(await loadSavedRoots(), []);
@@ -869,6 +1067,87 @@ await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.le
 await sleep(200);
 assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('mocap.live2d.localRoots') || '[]')), []);
 fs.rmSync(tempLocal, { recursive: true, force: true });
+
+// 8.7) 任意命名的 moc2 模型 JSON（rem.json）通过应用内本机文件夹路径加载：
+// 用官方 Shizuku 复制并改名 / 改 name / 去掉 expressions 模拟“rem.json + moc + 贴图 + 物理 + 姿势 + 动作”的包；
+// 不引入私有模型，也不使用私有模型名。
+const remLocal = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-l2-rem-'));
+const remModelDir = path.join(remLocal, 'rem-pack');
+fs.cpSync(SHIZUKU_DIR, remModelDir, { recursive: true });
+fs.renameSync(path.join(remModelDir, 'shizuku.model.json'), path.join(remModelDir, 'rem.json'));
+{
+  const j = JSON.parse(fs.readFileSync(path.join(remModelDir, 'rem.json'), 'utf8'));
+  j.name = 'custom-rem';
+  delete j.expressions;
+  fs.writeFileSync(path.join(remModelDir, 'rem.json'), JSON.stringify(j));
+}
+await page.click('#live2dPick');
+await page.waitForFunction(() => {
+  const s = window.__demo.live2dLibrary.localState();
+  // 上一次本机文件夹已被删除并清理，这里只等模态框打开；随后直接粘贴临时路径
+  return s.open === true && !s.loading;
+}, { timeout: 15000 });
+await page.evaluate((p) => {
+  const el = document.getElementById('localFolderPath');
+  el.value = p;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}, remLocal);
+await page.click('#localFolderGo');
+await page.waitForFunction((p) => {
+  const s = window.__demo.live2dLibrary.localState();
+  return s.path === p && !s.loading && s.dirs.some((d) => d.name === 'rem-pack');
+}, { timeout: 15000 }, remLocal);
+await page.click('#localFolderChoose');
+await page.waitForFunction((p) => {
+  const s = window.__demo.live2dLibrary.snapshot();
+  return s.roots.some((r) => r.local && r.path === p && r.entryCount === 1)
+    && window.__demo.live2d.loaded === true && window.__demo.live2d.instance?.kind === 2
+    && window.__demo.live2d.instance?.modelName === 'custom-rem'
+    && document.getElementById('localFolderModal').classList.contains('hidden');
+}, { timeout: 60000 }, remLocal);
+await sleep(600);
+const remE2E = await page.evaluate(() => ({
+  snap: window.__demo.live2dLibrary.snapshot(),
+  model: window.__demo.live2d.instance?.modelName,
+  kind: window.__demo.live2d.instance?.kind,
+  status: document.getElementById('live2dStatus').textContent,
+  cards: Array.from(document.querySelectorAll('#live2dModelList .l2d-model')).map((e) => ({
+    name: e.querySelector('.l2d-model-name')?.textContent || '',
+    meta: e.querySelector('.l2d-model-path')?.textContent || '',
+    kind: e.querySelector('.l2d-kind')?.textContent || '',
+    active: e.classList.contains('is-active'),
+  })),
+  exprs: document.querySelectorAll('#live2dExprs .btn').length,
+  quick: document.querySelectorAll('#live2dQuick .btn').length,
+}));
+const remRoot = remE2E.snap.roots.find((r) => r.local && r.path === remLocal);
+const remModel = remRoot ? remE2E.snap.models.find((m) => m.rootId === remRoot.id) : null;
+assert.ok(remRoot, '任意命名 rem.json 的本机文件夹应加入模型库');
+assert.equal(remRoot.entryCount, 1);
+assert.ok(remModel, '模型库里应列出 rem.json');
+assert.equal(remModel.modelPath, 'rem-pack/rem.json');
+assert.equal(remModel.name, 'custom-rem', '显示名应来自模型 JSON 的 name');
+assert.equal(remModel.kind, 2, 'rem.json 应按 moc2 加载');
+assert.equal(remModel.motionCount, 6, '应识别到 moc2 的全部动作组');
+assert.equal(remModel.expressionCount, 0);
+assert.equal(remModel.error, '');
+assert.equal(remE2E.model, 'custom-rem');
+assert.equal(remE2E.kind, 2);
+assert.ok(remE2E.status.includes('已加载 custom-rem'), `本机路径 rem.json 应成功加载：${remE2E.status}`);
+assert.equal(remE2E.exprs, 0);
+assert.ok(remE2E.quick >= 1, '应识别到动作并生成快捷互动按钮');
+assert.deepEqual(remE2E.cards.map((c) => c.name), ['custom-rem']);
+assert.equal(remE2E.cards[0].kind, 'moc2');
+assert.ok(remE2E.cards[0].meta.includes('rem-pack/rem.json'));
+assert.equal(remE2E.cards[0].active, true);
+// 移除本机文件夹并清理临时目录，避免影响后续示例恢复
+await page.evaluate((id) => {
+  const row = document.querySelector(`#live2dRoots [data-root-id="${id}"]`);
+  row?.querySelector('[data-root-action="remove"]')?.click();
+}, remRoot.id);
+await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.length === 0, { timeout: 15000 });
+await sleep(200);
+fs.rmSync(remLocal, { recursive: true, force: true });
 
 // 9) 上次加载的示例自动恢复；显式 ?live2d= 参数优先
 await page.evaluate(() => window.__demo.loadLive2DDemo('moc3'));

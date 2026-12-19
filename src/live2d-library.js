@@ -11,7 +11,14 @@
 
 // 兼容常见命名：model.json / model3.json / *.model.json / *.model3.json
 // （很多 moc2 模型包直接叫 model.json，例如 data/model.moc + model.json 的结构）
+// 另外支持任意命名的模型 JSON（例如 rem.json）：路径只是候选，读取后再按内容确认，见 looksLikeModelJson。
 export const MODEL_JSON_RE = /(?:^|\/)(?:[^/]+\.)?model3?\.json$/i;
+// 已知素材目录：任意命名的模型 JSON 探测不读取这些目录里的 JSON；标准命名保持原有识别行为
+export const MODEL_ASSET_DIRS = new Set([
+  'motions', 'motion', 'expressions', 'expression', 'sounds', 'sound', 'textures', 'texture', 'physics', 'pose',
+]);
+// 明显不是模型定义的 JSON：表情 / 动作 / 物理 / 姿势 / 显示信息 / 设置 / 用户配置
+const NON_MODEL_JSON_RE = /(?:^|\.)(?:exp3?|motion3?|physics3?|pose3?|cdi3|settings|user)\.json$/i;
 export const SKIP_DIRS = new Set([
   'node_modules', '.git', '.svn', '.hg', '.certs', '.desktop-profile', '.chrome-mocap-profile',
   'vendor', 'dist', 'build', 'out', '__pycache__', '.venv', 'venv',
@@ -51,13 +58,56 @@ export function isModelJsonPath(p) {
   return MODEL_JSON_RE.test(String(p || ''));
 }
 
+// 是否是“可能为模型定义”的 JSON 路径：
+// - 标准命名保持原有行为；
+// - 其它命名只排除隐藏文件、已知素材目录与明显不是模型的 JSON，读取后再用 looksLikeModelJson 确认。
+export function isModelJsonCandidatePath(p) {
+  const s = normalizeRelPath(p);
+  if (!s) return false;
+  const base = basename(s);
+  if (!/\.json$/i.test(base) || base.startsWith('.')) return false;
+  const dirs = s.split('/').slice(0, -1);
+  if (dirs.some((seg) => !seg || seg.startsWith('.') || SKIP_DIRS.has(seg))) return false;
+  if (isModelJsonPath(s)) return true;
+  if (NON_MODEL_JSON_RE.test(base)) return false;
+  if (dirs.some((seg) => MODEL_ASSET_DIRS.has(seg.toLowerCase()))) return false;
+  return true;
+}
+
+// 按内容判断是否像 Live2D 模型定义（只用于非标准命名的模型 JSON）：
+// - moc3：带对象类型的 FileReferences（通常同时有 Version）；
+// - moc2：有非空字符串 model，且至少带 textures / motions / expressions / physics / pose 之一。
+export function looksLikeModelJson(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const fileRefs = parsed.FileReferences;
+  if (fileRefs && typeof fileRefs === 'object' && !Array.isArray(fileRefs)) return true;
+  if (typeof parsed.model !== 'string' || !parsed.model.trim()) return false;
+  return ['textures', 'motions', 'expressions', 'physics', 'pose'].some((key) => {
+    const v = parsed[key];
+    if (v == null) return false;
+    return typeof v === 'string' ? !!v.trim() : typeof v === 'object';
+  });
+}
+
 export function modelKindFromPath(p) {
   return /(?:^|\/)(?:[^/]+\.)?model3\.json$/i.test(String(p || '')) ? 4 : 2;
+}
+
+// 按内容判断 moc3 / moc2：moc3 定义一定带 FileReferences，因此任意命名的 moc3 也能正确识别；
+// 其它情况沿用路径规则（model3.json -> 4，其余非 model3 一律按 moc2）。
+export function modelKindFromJson(modelPath, parsed) {
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const fileRefs = parsed.FileReferences;
+    if (fileRefs && typeof fileRefs === 'object' && !Array.isArray(fileRefs)) return 4;
+  }
+  return modelKindFromPath(modelPath);
 }
 
 export function modelNameFromPath(p) {
   const base = basename(p);
   let name = base.replace(/(?:^|\.)?model3?\.json$/i, '').replace(/\.$/, '');
+  // 任意命名的模型 JSON（如 rem.json）：用去掉 .json 的文件名作为显示名
+  if (name === base && /\.json$/i.test(name)) name = name.replace(/\.json$/i, '');
   if (!name || /^(model|model3)$/i.test(name)) {
     // model.json / model3.json 这种通用文件名：用父文件夹名作为显示名
     const parts = String(p || '').split('/').filter(Boolean);
@@ -65,6 +115,31 @@ export function modelNameFromPath(p) {
     if (parent && !/^(model|model3)$/i.test(parent)) name = parent;
   }
   return name || 'model';
+}
+
+// 模型 JSON 自带字符串 name 时优先用于显示（如任意命名 JSON 里的 "name": "custom-rem"）；
+// 否则沿用路径规则（通用 model.json 用文件夹名、自定义文件名用去掉 .json 的文件名）。
+export function modelNameFromJson(modelPath, parsed) {
+  const raw = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed.name : '';
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  return modelNameFromPath(modelPath);
+}
+
+// 扫描 / 加载时对显示名的兼容修正：通用命名 model.json / model3.json 沿用原有规则
+// （直接选中模型文件夹时用根文件夹名；嵌套时用父文件夹名），避免改变已有模型库的显示名；
+// 其它命名使用 modelNameFromJson（优先 JSON 里的 name，其次去掉 .json 的文件名）。
+export function applyModelDisplayName(meta, modelPath, rootName) {
+  if (!meta) return meta;
+  const p = normalizeRelPath(modelPath);
+  if (!/^(?:model|model3)\.json$/i.test(basename(p))) return meta;
+  if (p.includes('/')) meta.name = modelNameFromPath(p);
+  else meta.name = rootName || modelNameFromPath(p);
+  return meta;
+}
+
+// buildModelFromFiles / buildModelFromUrl 等非扫描路径使用的显示名，规则与扫描结果一致。
+export function modelDisplayNameFromJson(modelPath, parsed, rootName = '') {
+  return applyModelDisplayName({ name: modelNameFromJson(modelPath, parsed) }, modelPath, rootName).name;
 }
 
 // 把模型 JSON 里的相对引用解析成“相对所选根目录”的路径；越出根目录 / 绝对 URL 返回空串。
@@ -129,8 +204,8 @@ export function modelMetaFromJson(modelPath, parsed) {
   const motionMap = refs.Motions ?? refs.motions ?? {};
   const motions = motionMap && typeof motionMap === 'object' ? Object.keys(motionMap) : [];
   return {
-    name: modelNameFromPath(modelPath),
-    kind: modelKindFromPath(modelPath),
+    name: modelNameFromJson(modelPath, parsed),
+    kind: modelKindFromJson(modelPath, parsed),
     dir: dirname(modelPath),
     expressions,
     motions,
@@ -158,14 +233,21 @@ function sortModelEntries(entries) {
 }
 
 async function readMetaFromFile(file, modelPath, errors) {
+  const standard = isModelJsonPath(modelPath);
+  let parsed;
   try {
-    const parsed = JSON.parse(await file.text());
-    if (!parsed || typeof parsed !== 'object') throw new Error('模型 JSON 不是对象');
-    return { modelPath, ...modelMetaFromJson(modelPath, parsed) };
+    parsed = JSON.parse(await file.text());
   } catch (err) {
-    errors.push({ path: modelPath, error: String((err && err.message) || err) });
+    // 标准命名的模型 JSON 解析失败仍要报告；任意命名的 JSON 解析失败说明它不是模型，静默忽略
+    if (standard) errors.push({ path: modelPath, error: String((err && err.message) || err) });
     return null;
   }
+  if (!parsed || typeof parsed !== 'object') {
+    if (standard) errors.push({ path: modelPath, error: '模型 JSON 不是对象' });
+    return null;
+  }
+  if (!standard && !looksLikeModelJson(parsed)) return null;
+  return { modelPath, ...modelMetaFromJson(modelPath, parsed) };
 }
 
 export function rootNameFromFiles(files) {
@@ -186,7 +268,7 @@ export async function scanFileList(files, opts = {}) {
     if (p && !map.has(p)) map.set(p, f);
   }
   const modelPaths = Array.from(map.keys())
-    .filter((p) => isModelJsonPath(p) && !pathHasSkippedDir(p))
+    .filter((p) => isModelJsonCandidatePath(p) && !pathHasSkippedDir(p))
     .sort((a, b) => {
       const da = a.split('/').length;
       const db = b.split('/').length;
@@ -197,17 +279,20 @@ export async function scanFileList(files, opts = {}) {
   const errors = [];
   let truncated = false;
   for (const mp of modelPaths) {
-    if (entries.length >= maxModels) { truncated = true; break; }
+    const standard = isModelJsonPath(mp);
+    // 标准命名的模型文件已达上限：不再读取后续模型，保持原有读取上限
+    if (standard && entries.length >= maxModels) { truncated = true; break; }
     const meta = await readMetaFromFile(map.get(mp), mp, errors);
-    if (meta) entries.push(meta);
+    if (!meta) continue;
+    if (entries.length >= maxModels) { truncated = true; continue; }
+    entries.push(meta);
   }
   sortModelEntries(entries);
   const rootName = rootNameFromFiles(list);
-  // 直接选中模型自己的文件夹时，web 端相对路径可能只有 model.json：用文件夹名当显示名
-  for (const e of entries) {
-    if (!e.modelPath.includes('/') && /^(model|model3)$/i.test(e.name) && rootName && rootName !== '拖入的模型') e.name = rootName;
-  }
-  return { entries, errors, truncated, rootName, fileCount: map.size, modelCount: modelPaths.length };
+  // 通用 model.json / model3.json 的显示名保留原有规则（父文件夹名 / 直接选中模型文件夹时用根文件夹名）
+  const rootOverride = rootName && rootName !== '拖入的模型' ? rootName : '';
+  for (const e of entries) applyModelDisplayName(e, e.modelPath, rootOverride);
+  return { entries, errors, truncated, rootName, fileCount: map.size, modelCount: entries.length };
 }
 
 async function listDirectory(dirHandle) {
@@ -262,18 +347,23 @@ export async function scanDirectoryHandle(rootHandle, opts = {}) {
       }
       fileCount++;
       if (fileCount > MAX_SCAN_FILES) { truncated = true; break; }
-      if (!isModelJsonPath(name)) continue;
-      if (entries.length >= maxModels) { truncated = true; continue; }
+      const standard = isModelJsonPath(name);
+      if (!isModelJsonCandidatePath(p)) continue;
+      // 标准命名的模型文件已达上限：不再读取后续模型，保持原有读取上限
+      if (standard && entries.length >= maxModels) { truncated = true; continue; }
       try {
         const file = await handle.getFile();
         const parsed = JSON.parse(await file.text());
         if (!parsed || typeof parsed !== 'object') throw new Error('模型 JSON 不是对象');
+        if (!standard && !looksLikeModelJson(parsed)) continue;
+        if (entries.length >= maxModels) { truncated = true; continue; }
         const meta = { modelPath: p, ...modelMetaFromJson(p, parsed) };
-        // 直接选模型自己的文件夹（根目录就是 model.json）：用文件夹名作为显示名
-        if (!p.includes('/') && /^(model|model3)$/i.test(meta.name) && rootHandle && rootHandle.name) meta.name = rootHandle.name;
+        // 通用 model.json / model3.json 的显示名保留原有规则（直接选模型文件夹时用文件夹名）
+        applyModelDisplayName(meta, p, (rootHandle && rootHandle.name) || '');
         entries.push(meta);
       } catch (err) {
-        errors.push({ path: p, error: String((err && err.message) || err) });
+        // 任意命名的 JSON 解析失败 / 不是对象：不是模型，静默忽略
+        if (standard) errors.push({ path: p, error: String((err && err.message) || err) });
       }
     }
     if (truncated && fileCount > MAX_SCAN_FILES) break;
@@ -296,7 +386,9 @@ export async function getFileFromHandle(rootHandle, relPath) {
 // 只读取某个模型真正引用到的文件，构造带 webkitRelativePath 的 File[]，交给 buildModelFromFiles。
 export async function readModelFilesFromHandle(rootHandle, entryOrPath) {
   const modelPath = normalizeRelPath(typeof entryOrPath === 'string' ? entryOrPath : (entryOrPath && (entryOrPath.modelPath || entryOrPath.path)));
-  if (!modelPath || !isModelJsonPath(modelPath)) throw new Error('模型路径为空或不是 .model3.json / .model.json');
+  if (!modelPath) throw new Error('模型路径为空');
+  if (!isModelJsonCandidatePath(modelPath)) throw new Error('模型路径不是模型定义 JSON');
+  const standard = isModelJsonPath(modelPath);
   const modelFile = await getFileFromHandle(rootHandle, modelPath);
   let parsed;
   try {
@@ -304,6 +396,8 @@ export async function readModelFilesFromHandle(rootHandle, entryOrPath) {
   } catch {
     throw new Error(`模型 JSON 解析失败：${basename(modelPath)}`);
   }
+  if (!parsed || typeof parsed !== 'object') throw new Error(`模型 JSON 不是对象：${basename(modelPath)}`);
+  if (!standard && !looksLikeModelJson(parsed)) throw new Error(`不是有效的模型定义 JSON：${basename(modelPath)}`);
   const paths = collectModelFilePaths(modelPath, parsed);
   const files = [];
   const missing = [];

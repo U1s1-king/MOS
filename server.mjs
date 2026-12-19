@@ -12,11 +12,13 @@ import { WebSocketServer, WebSocket } from 'ws';
 import selfsigned from 'selfsigned';
 import QRCode from 'qrcode';
 import { createLive2DLocal } from './src/live2d-local.js';
+import { createAiProxy } from './src/ai-proxy.js';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || '127.0.0.1';
 const localLive2D = createLive2DLocal({ projectRoot: root });
+const aiProxy = createAiProxy({ env: process.env });
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -962,6 +964,7 @@ async function handleHttpRequest(req, res) {
     return;
   }
   if (url.pathname.startsWith('/api/local/live2d/')) return handleLocalLive2D(req, res, url);
+  if (url.pathname.startsWith('/api/ai/')) return aiProxy.handle(req, res, url);
   if (url.pathname === '/remote-info') return handleRemoteInfo(req, res);
   if (url.pathname === '/remote-pair') return handleRemotePair(req, res);
   if (url.pathname === '/remote-qr') return handleRemoteQr(req, res, url);
