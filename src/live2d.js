@@ -1098,7 +1098,16 @@ export class Live2DView {
     const pick = others[Math.floor(Math.random() * others.length)];
     try {
       const p = this.model.expression(pick.name);
-      if (p && typeof p.catch === 'function') p.catch(() => {});
+      if (p && typeof p.then === 'function') {
+        p.then((ok) => {
+          // 自动表情加载失败（或被用户手动切换打断）时不要把 currentExpr 留在错误状态
+          if (!ok && this.auto.currentAutoExpr === pick.name) {
+            this.auto.currentAutoExpr = '';
+            this.auto.exprRevertAt = 0;
+            if (this.currentExpr === pick.name) this.currentExpr = '';
+          }
+        }).catch(() => {});
+      }
     } catch {}
     this.auto.currentAutoExpr = pick.name;
     this.currentExpr = pick.name;
@@ -1177,8 +1186,23 @@ export class Live2DView {
       this.auto.exprRevertAt = 0;
     }
     try {
+      const em = this.model.internalModel && this.model.internalModel.motionManager
+        && this.model.internalModel.motionManager.expressionManager;
+      const idx = typeof index === 'number' ? index
+        : (em && typeof em.getExpressionIndex === 'function' ? em.getExpressionIndex(name) : -1);
+      const isCurrent = () => {
+        try { return !!(em && idx > -1 && Array.isArray(em.expressions) && em.currentExpression === em.expressions[idx]); } catch { return false; }
+      };
       let ok = await this.model.expression(name);
       if (!ok && typeof index === 'number') ok = await this.model.expression(index);
+      // 并发加载竞争：自动随机表情刚把同一个表情设为当前，但 reserve 被清掉导致本次返回 false
+      if (!ok && isCurrent()) ok = true;
+      if (!ok) {
+        // 极端情况下 reserveExpressionIndex 被并发请求覆盖；重置后重试一次
+        try { if (em && typeof em.resetExpression === 'function') em.resetExpression(); } catch {}
+        ok = await this.model.expression(typeof index === 'number' ? index : name);
+        if (!ok && isCurrent()) ok = true;
+      }
       if (!ok) this.onStatus(`模型没有名为 ${name} 的表情`);
       if (ok) this.currentExpr = name;
       return !!ok;
@@ -1191,7 +1215,8 @@ export class Live2DView {
   async resetExpression() {
     if (!this.model) return;
     this._resetExpressionInternal();
-    this.auto.manualExprAt = 0;
+    // 取消手动固定后留约 2.5 秒余量，再恢复自动随机表情
+    this.auto.manualExprAt = performance.now() - 4000;
     this.onExpression?.(null, true);
   }
 
@@ -1755,7 +1780,7 @@ export class Live2DView {
 
 // 从文件夹选择的 FileList 或拖拽文件列表构造模型
 // 返回给 Live2D 库的 files 数组（每个文件带 webkitRelativePath），由库自己的 FileLoader 加载与回收
-export async function buildModelFromFiles(files) {
+export async function buildModelFromFiles(files, opts = {}) {
   const list = Array.from(files || []);
   if (!list.length) throw new Error('没有选择文件');
   const map = new Map();
@@ -1768,9 +1793,16 @@ export async function buildModelFromFiles(files) {
     map.set(p, f);
   }
   const keys = Array.from(map.keys());
-  let modelPath = keys.find((k) => /\.model3\.json$/i.test(k));
-  if (!modelPath) modelPath = keys.find((k) => /\.model\.json$/i.test(k));
-  if (!modelPath) throw new Error('文件夹里没有找到 .model3.json 或 .model.json');
+  const wanted = opts && opts.modelPath ? normalizePath(String(opts.modelPath)) : '';
+  let modelPath = '';
+  if (wanted) {
+    if (!map.has(wanted)) throw new Error(`没有找到所选模型：${wanted}`);
+    modelPath = wanted;
+  } else {
+    modelPath = keys.find((k) => /\.model3\.json$/i.test(k));
+    if (!modelPath) modelPath = keys.find((k) => /\.model\.json$/i.test(k));
+    if (!modelPath) throw new Error('文件夹里没有找到 .model3.json 或 .model.json');
+  }
   const kind = /\.model3\.json$/i.test(modelPath) ? 4 : 2;
   const baseDir = dirname(modelPath);
   const modelFile = map.get(modelPath);
@@ -1886,6 +1918,7 @@ export async function buildModelFromFiles(files) {
     groups,
     availableParams,
     cdi3,
+    modelPath,
     revoke: null,
   };
 }

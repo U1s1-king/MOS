@@ -119,18 +119,29 @@
       <div class="live2d-wrap" id="live2dWrap">
         <canvas id="live2dCanvas"></canvas>
         <div class="avatar-badge">Live2D · moc2 / moc3</div>
-        <div class="live2d-drop" id="live2dDrop">把模型文件夹拖到这里<br /><small>支持 .model3.json（moc3）与 .model.json（moc2）</small></div>
+        <div class="live2d-drop" id="live2dDrop">把模型文件夹 / 多个模型拖到这里<br /><small>会自动扫描里面的所有 .model3.json（moc3）与 .model.json（moc2）</small></div>
       </div>
       <div class="live2d-copy">
         <div class="eyebrow">LIVE2D STUDIO</div>
-        <h2>让表情动起来</h2>
-        <p>选择或拖入一个 Live2D 模型文件夹（.model3.json / .model.json），文件只在本机读取。进入本页自动切到面部捕捉，ARKit 52 表情驱动头部、视线、眨眼、眉毛、嘴型与身体；没有摄像头时也会自动待机：随机动作、看向鼠标 / 环视、随机表情、眨眼与呼吸。点击模型按命中区域摸头 / 戳一戳 / 捏脸，长按抚摸会害羞或开心，还能拖动模型。也可以开启麦克风口型。</p>
-        <div class="live2d-actions">
-          <button class="btn primary" id="live2dPick">选择模型文件夹</button>
-          <button class="btn" id="live2dDemoMoc2">示例 moc2</button>
-          <button class="btn" id="live2dDemoMoc3">示例 moc3</button>
+        <h2>模型库与舞台</h2>
+        <p class="live2d-lead">选一个总文件夹，自动找出里面所有 Live2D 模型并列出；也可以把模型文件夹 / 多个模型直接拖进来。文件只在本机读取，不会上传。</p>
+        <section class="live2d-library" id="live2dLibrary" aria-label="Live2D 模型库">
+          <div class="live2d-lib-head"><span>模型库</span><span class="live2d-lib-stats" id="live2dLibStats"></span></div>
+          <div class="live2d-actions">
+            <button class="btn primary" id="live2dPick" type="button">选择文件夹（扫描全部模型）</button>
+            <button class="btn ghost small" id="live2dRescanAll" type="button" title="重新扫描已添加的文件夹">重新扫描</button>
+          </div>
+          <div class="live2d-demo-row">
+            <span>先看效果</span>
+            <button class="btn ghost small" id="live2dDemoMoc3" type="button">示例 moc3</button>
+            <button class="btn ghost small" id="live2dDemoMoc2" type="button">示例 moc2</button>
+          </div>
+          <p class="live2d-lib-hint" id="live2dLibHint">选一个总文件夹即可：里面嵌套的所有 .model3.json / .model.json 都会列出来；也可以把文件夹 / 多个模型拖进来。</p>
+          <div class="live2d-roots hidden" id="live2dRoots"></div>
+          <input class="live2d-search" id="live2dSearch" type="search" placeholder="搜索模型名 / 文件夹 / 路径" autocomplete="off" hidden />
+          <div class="live2d-models" id="live2dModelList" role="listbox" aria-label="已扫描的模型"></div>
           <input type="file" id="live2dFolder" webkitdirectory multiple hidden />
-        </div>
+        </section>
         <div class="avatar-status" id="live2dStatus">尚未加载模型</div>
         <div class="live2d-live">
           <label class="toggle"><input type="checkbox" id="live2dAutoToggle" checked /><i></i><span>待机表演：自动动作 / 眼神跟随 / 随机表情</span></label>
@@ -143,7 +154,16 @@
           <button class="btn" id="live2dPlay">播放动作</button>
         </div>
         <div class="live2d-exprs" id="live2dExprs"></div>
-        <p class="mode-tip">Live2D Cubism Core 与模型受 Live2D 许可约束，不随开源仓库分发；本地放置方式见 docs/LIVE2D_SETUP.md。</p>
+        <details class="live2d-help">
+          <summary>模型怎么放 / 加载说明</summary>
+          <ul>
+            <li>支持 moc3（<code>.model3.json</code>）与 moc2（<code>.model.json</code>）；模型可以放在总文件夹的任意子文件夹里。</li>
+            <li>选“总文件夹”后会列出里面所有模型，点列表即可切换，不用重新选文件夹。</li>
+            <li>也支持拖入模型文件夹 / 多个模型；不支持记住文件夹的浏览器会回退为普通选择（重启后需重选）。</li>
+            <li>刷新后若提示“需要重新授权”，点文件夹上的“重新连接”即可；文件只在本机读取。</li>
+            <li>Live2D Cubism Core 与示例模型受 Live2D 许可约束，不随仓库分发；放置方式见 docs/LIVE2D_SETUP.md。</li>
+          </ul>
+        </details>
       </div>
     </section>
 

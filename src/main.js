@@ -300,6 +300,22 @@ let lastHtml = {};
 let live2dView = null;
 let live2dInitPromise = null;
 let live2dLoaded = false;
+let live2dLoadSeq = 0;
+let live2dLib = null;
+let live2dLibPromise = null;
+let live2dPickerBroken = false;
+// Live2D 模型库：一个文件夹 → 扫描出里面所有模型；支持目录句柄持久化与多模型切换
+const live2dLibrary = {
+  ready: false,
+  roots: [],
+  activeKey: '',
+  loadingKey: '',
+  query: '',
+  lastError: '',
+  restored: false,
+  scrolledKey: '',
+  listDirty: false,
+};
 // Live2D 待机表演（自动待机动作 / 眼神跟随指针 / 随机表情）；默认开启，本机记忆
 let live2dAuto = params.get('live2dAuto') === '0' ? false : (() => {
   try { return localStorage.getItem('mocap.live2dAuto') !== '0'; } catch { return true; }
@@ -509,17 +525,39 @@ function buildUI() {
 
   // Live2D
   const l2dPick = $('live2dPick');
-  if (l2dPick) l2dPick.addEventListener('click', () => $('live2dFolder').click());
+  if (l2dPick) l2dPick.addEventListener('click', () => { pickLive2DFolder().catch(() => {}); });
   const l2dFolder = $('live2dFolder');
   if (l2dFolder) l2dFolder.addEventListener('change', () => {
     const files = Array.from(l2dFolder.files || []);
     l2dFolder.value = '';
-    if (files.length) loadLive2DFiles(files).catch(() => {});
+    if (files.length) addLive2DFilesFromUi(files).catch(() => {});
   });
   const l2d2 = $('live2dDemoMoc2');
   if (l2d2) l2d2.addEventListener('click', () => { loadLive2DDemo('moc2').catch(() => {}); });
   const l2d3 = $('live2dDemoMoc3');
   if (l2d3) l2d3.addEventListener('click', () => { loadLive2DDemo('moc3').catch(() => {}); });
+  const l2dRescanAll = $('live2dRescanAll');
+  if (l2dRescanAll) l2dRescanAll.addEventListener('click', () => { rescanAllLive2DRoots().catch(() => {}); });
+  const l2dSearch = $('live2dSearch');
+  if (l2dSearch) l2dSearch.addEventListener('input', () => {
+    live2dLibrary.query = l2dSearch.value || '';
+    renderLive2DLibrary();
+  });
+  const l2dModelList = $('live2dModelList');
+  if (l2dModelList) l2dModelList.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-model-key]');
+    if (!btn) return;
+    loadLive2DEntryByKey(btn.dataset.modelKey).catch(() => {});
+  });
+  const l2dRoots = $('live2dRoots');
+  if (l2dRoots) l2dRoots.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-root-action]');
+    if (!btn) return;
+    const row = btn.closest('[data-root-id]');
+    const root = live2dLibrary.roots.find((r) => r.id === row?.dataset.rootId);
+    if (!root) return;
+    handleLive2DRootAction(root, btn.dataset.rootAction).catch(() => {});
+  });
   const l2dPlay = $('live2dPlay');
   if (l2dPlay) l2dPlay.addEventListener('click', () => {
     const group = $('live2dMotion')?.value;
@@ -540,7 +578,7 @@ function buildUI() {
       e.preventDefault();
       l2dPage.classList.remove('dragging');
       const files = await collectDropFiles(e.dataTransfer);
-      if (files.length) loadLive2DFiles(files).catch(() => {});
+      if (files.length) addLive2DFilesFromUi(files).catch(() => {});
     });
   }
 
@@ -2032,6 +2070,10 @@ function ensureLive2D() {
       live2dView.setAuto(live2dAuto);
       live2dView.resize();
       live2dView.setActive(PAGES[state.page].id === 'live2d');
+      document.querySelector('.page-live2d')?.classList.toggle('has-model', live2dLoaded);
+      // 模型库（IndexedDB 恢复 / 扫描已保存文件夹）在后台初始化，不阻塞引擎与示例加载
+      ensureLive2DLibrary().catch((err) => { console.warn('[live2d] library init failed', err); });
+      if (!live2dLoaded) setLive2DStatus('引擎已就绪：选择文件夹扫描模型，或先点“示例 moc3 / 示例 moc2”');
     } catch (err) {
       console.error('[live2d] init failed', err);
       setLive2DStatus(`Live2D 引擎加载失败：${(err && err.message) || err}`, 'error');
@@ -2143,9 +2185,539 @@ function setLive2DAuto(on) {
   return live2dAuto;
 }
 
+/* ---------- Live2D 模型库：文件夹扫描 / 多模型切换 / 记忆 ---------- */
+function escHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function live2dRootId() {
+  return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+function attachLive2DEntries(root, entries) {
+  return (entries || []).map((e) => ({
+    ...e,
+    rootId: root.id,
+    key: `${root.id}:${e.modelPath}`,
+    source: root.transient ? 'files' : 'handle',
+  }));
+}
+
+function applyLive2DScan(root, scan) {
+  root.entries = attachLive2DEntries(root, (scan && scan.entries) || []);
+  root.scanInfo = {
+    errors: (scan && scan.errors) || [],
+    truncated: !!(scan && scan.truncated),
+    fileCount: (scan && scan.fileCount) || 0,
+  };
+  root.scanError = '';
+}
+
+function live2dAllModels() {
+  const out = [];
+  for (const root of live2dLibrary.roots) for (const entry of root.entries) out.push({ root, entry });
+  return out;
+}
+
+function live2dEntryByKey(key) {
+  for (const root of live2dLibrary.roots) {
+    const entry = root.entries.find((e) => e.key === key);
+    if (entry) return { root, entry };
+  }
+  return null;
+}
+
+function live2dLibrarySnapshot() {
+  const models = live2dAllModels().map(({ root, entry }) => ({
+    key: entry.key, rootId: root.id, rootName: root.name, transient: !!root.transient,
+    modelPath: entry.modelPath, name: entry.name, kind: entry.kind,
+    motionCount: entry.motionCount || 0, expressionCount: entry.expressionCount || 0,
+    error: entry.error || '', active: entry.key === live2dLibrary.activeKey,
+    loading: entry.key === live2dLibrary.loadingKey,
+  }));
+  return {
+    ready: live2dLibrary.ready,
+    restored: live2dLibrary.restored,
+    activeKey: live2dLibrary.activeKey,
+    loadingKey: live2dLibrary.loadingKey,
+    query: live2dLibrary.query,
+    count: models.length,
+    roots: live2dLibrary.roots.map((r) => ({
+      id: r.id, name: r.name, transient: !!r.transient, permission: r.permission,
+      entryCount: r.entries.length, scanError: r.scanError || '',
+      scanInfo: r.scanInfo ? {
+        errors: (r.scanInfo.errors || []).length,
+        truncated: !!r.scanInfo.truncated,
+        fileCount: r.scanInfo.fileCount || 0,
+      } : null,
+    })),
+    models,
+  };
+}
+
+function syncLive2DSelection() {
+  const active = live2dLibrary.activeKey;
+  const loading = live2dLibrary.loadingKey;
+  document.querySelectorAll('#live2dModelList .l2d-model').forEach((el) => {
+    const key = el.dataset.modelKey || '';
+    const found = live2dEntryByKey(key);
+    const err = found ? found.entry.error : '';
+    const isActive = !!key && key === active;
+    const isLoading = !!key && key === loading;
+    el.classList.toggle('is-active', isActive);
+    el.classList.toggle('is-loading', isLoading);
+    el.classList.toggle('is-error', !!err);
+    el.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    if (found) el.title = err ? `${found.entry.modelPath}\n加载失败：${err}` : found.entry.modelPath;
+    const st = el.querySelector('.l2d-model-state');
+    if (st) st.textContent = isLoading ? '加载中…' : err ? '加载失败' : isActive ? '当前' : '';
+  });
+  const setDemo = (id, kind) => {
+    const el = $(id);
+    if (!el) return;
+    const on = active === `example:${kind}`;
+    el.classList.toggle('is-active', on);
+    el.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
+  setDemo('live2dDemoMoc3', 'moc3');
+  setDemo('live2dDemoMoc2', 'moc2');
+  const activeEl = document.querySelector('#live2dModelList .l2d-model.is-active');
+  if (activeEl && (live2dLibrary.scrolledKey !== active || live2dLibrary.listDirty)) {
+    try { activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch {}
+    live2dLibrary.scrolledKey = active;
+  }
+  if (!active) live2dLibrary.scrolledKey = '';
+  live2dLibrary.listDirty = false;
+}
+
+function renderLive2DLibrary() {
+  const rootsEl = $('live2dRoots');
+  const listEl = $('live2dModelList');
+  if (!rootsEl || !listEl) return;
+  const searchEl = $('live2dSearch');
+  const hintEl = $('live2dLibHint');
+  const statsEl = $('live2dLibStats');
+  const all = live2dAllModels();
+  const needsAuth = live2dLibrary.roots.some((r) => r.permission !== 'granted');
+  if (hintEl) {
+    hintEl.textContent = needsAuth
+      ? '有已保存的文件夹需要重新授权：点文件夹上的“重新连接”，模型列表就会出现。'
+      : (live2dLibrary.roots.length
+        ? '点模型即可切换；可以继续添加文件夹，或把文件夹 / 多个模型拖进来。'
+        : '支持 .model3.json（moc3）与 .model.json（moc2）；模型可以放在总文件夹的任意子文件夹里。');
+    hintEl.classList.toggle('warn', needsAuth);
+  }
+  const rescanAllBtn = $('live2dRescanAll');
+  if (rescanAllBtn) rescanAllBtn.disabled = !live2dLibrary.roots.length;
+  rootsEl.innerHTML = live2dLibrary.roots.map((root) => {
+    const auth = root.permission !== 'granted';
+    const meta = auth ? '需要重新授权' : (root.entries.length ? `${root.entries.length} 个模型${root.transient ? ' · 本次' : ''}` : '没有找到模型');
+    return `<div class="l2d-root${auth ? ' is-auth' : ''}" data-root-id="${escHtml(root.id)}">
+      <span class="l2d-root-name" title="${escHtml(root.name)}">${escHtml(root.name)}</span>
+      <span class="l2d-root-meta">${escHtml(meta)}</span>
+      <span class="l2d-root-actions">
+        ${auth
+    ? '<button class="l2d-chip-btn is-primary" type="button" data-root-action="reconnect">重新连接</button>'
+    : '<button class="l2d-chip-btn" type="button" data-root-action="rescan" title="重新扫描这个文件夹">扫描</button>'}
+        <button class="l2d-chip-btn" type="button" data-root-action="remove" title="从模型库移除这个文件夹">移除</button>
+      </span>
+    </div>`;
+  }).join('');
+  rootsEl.classList.toggle('hidden', !live2dLibrary.roots.length);
+  if (statsEl) {
+    statsEl.textContent = live2dLibrary.roots.length
+      ? `${live2dLibrary.roots.length} 个文件夹 · ${all.length} 个模型`
+      : '';
+  }
+  const q = live2dLibrary.query.trim().toLowerCase();
+  const filtered = q
+    ? all.filter(({ root, entry }) => `${entry.name} ${entry.modelPath} ${root.name}`.toLowerCase().includes(q))
+    : all;
+  if (searchEl) {
+    searchEl.hidden = all.length <= 5;
+    if (searchEl.value !== live2dLibrary.query) searchEl.value = live2dLibrary.query;
+  }
+  if (!all.length) {
+    const hasRoots = live2dLibrary.roots.length > 0;
+    listEl.innerHTML = `<div class="l2d-empty">
+      <b>${hasRoots ? (needsAuth ? '等待重新授权' : '文件夹里没有找到模型') : '还没有模型'}</b>
+      <span>${hasRoots
+    ? (needsAuth
+      ? '点上方文件夹的“重新连接”，授权后会自动列出里面的所有模型。'
+      : '换一个包含 .model3.json / .model.json 的总文件夹；模型可以放在子文件夹里。')
+    : '点上方“选择文件夹”，选一个总文件夹（里面可以有多个模型子文件夹）；会自动列出所有 .model3.json / .model.json。也可以把模型文件夹拖进来。'}</span>
+      <span class="l2d-empty-tip">想先看效果：点“示例 moc3 / 示例 moc2”（需要本机 test/assets/live2d 下有官方示例模型）。</span>
+    </div>`;
+  } else if (!filtered.length) {
+    listEl.innerHTML = '<div class="l2d-empty"><b>没有匹配的模型</b><span>换个关键词，或清空搜索框。</span></div>';
+  } else {
+    listEl.innerHTML = filtered.map(({ root, entry }) => {
+      const kind = entry.kind === 4 ? 'moc3' : 'moc2';
+      return `<button class="l2d-model" type="button" role="option" data-model-key="${escHtml(entry.key)}" aria-selected="false" title="${escHtml(entry.modelPath)}">
+        <span class="l2d-kind l2d-kind-${kind}">${kind}</span>
+        <span class="l2d-model-main">
+          <b class="l2d-model-name">${escHtml(entry.name)}</b>
+          <span class="l2d-model-path">${escHtml(root.name)} · ${escHtml(entry.modelPath)}</span>
+          <span class="l2d-model-facts">动作组 ${entry.motionCount || 0} · 表情 ${entry.expressionCount || 0}</span>
+        </span>
+        <span class="l2d-model-state"></span>
+      </button>`;
+    }).join('');
+  }
+  live2dLibrary.listDirty = true;
+  syncLive2DSelection();
+}
+
+async function ensureLive2DLibrary() {
+  if (live2dLib) return live2dLib;
+  if (live2dLibPromise) return live2dLibPromise;
+  live2dLibPromise = (async () => {
+    const lib = await import('./live2d-library.js');
+    live2dLib = lib;
+    let saved = [];
+    try { saved = await lib.loadSavedRoots(); } catch { saved = []; }
+    for (const item of saved) {
+      const root = {
+        id: item.id, name: item.name || '模型文件夹', handle: item.handle, files: null,
+        transient: false, permission: 'granted', entries: [], scanInfo: null, scanError: '',
+      };
+      const perm = await lib.handlePermission(item.handle);
+      root.permission = perm === 'granted' ? 'granted' : 'prompt';
+      if (root.permission === 'granted') {
+        try { applyLive2DScan(root, await lib.scanDirectoryHandle(item.handle)); }
+        catch (err) { root.scanError = String((err && err.message) || err); root.permission = 'prompt'; }
+      }
+      live2dLibrary.roots.push(root);
+    }
+    live2dLibrary.ready = true;
+    renderLive2DLibrary();
+    restoreLastLive2DModel().catch(() => {});
+    return lib;
+  })();
+  try {
+    return await live2dLibPromise;
+  } catch (err) {
+    live2dLibPromise = null;
+    live2dLib = null;
+    throw err;
+  }
+}
+
+async function persistLive2DRoots() {
+  if (!live2dLib) return;
+  try { await live2dLib.saveSavedRoots(live2dLibrary.roots); } catch {}
+}
+
+function saveLastLive2DSelection(key, root) {
+  if (!live2dLib) return;
+  if (root && root.transient) live2dLib.saveLastModel('');
+  else live2dLib.saveLastModel(key);
+}
+
+async function restoreLastLive2DModel() {
+  if (live2dLibrary.restored) return;
+  live2dLibrary.restored = true;
+  if (params.get('live2d') || params.get('model')) return;
+  if (!live2dLib) return;
+  const last = live2dLib.loadLastModel();
+  if (!last) return;
+  if (last === 'example:moc3') { await loadLive2DDemo('moc3'); return; }
+  if (last === 'example:moc2') { await loadLive2DDemo('moc2'); return; }
+  if (last.startsWith('url:')) { await loadLive2DModelUrl(last.slice(4)); return; }
+  const idx = last.indexOf(':');
+  if (idx <= 0) return;
+  const root = live2dLibrary.roots.find((r) => r.id === last.slice(0, idx));
+  if (!root) return;
+  if (root.permission !== 'granted') {
+    setLive2DStatus(`上次使用的文件夹“${root.name}”需要重新授权：点模型库里的“重新连接”`, 'ok');
+    return;
+  }
+  const entry = root.entries.find((e) => e.modelPath === last.slice(idx + 1));
+  if (entry) await loadLive2DEntry(entry);
+}
+
+async function pickLive2DFolder() {
+  await ensureLive2D();
+  const input = $('live2dFolder');
+  const picker = window.showDirectoryPicker;
+  if (typeof picker === 'function' && !live2dPickerBroken) {
+    let handle = null;
+    try {
+      handle = await picker.call(window, { id: 'mos-live2d-models', mode: 'read' });
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      console.warn('[live2d] showDirectoryPicker failed', err);
+      live2dPickerBroken = true;
+      setLive2DStatus('系统文件夹选择器不可用：改用文件选择（本次选择的模型库不会在重启后保留）', 'error');
+      if (input) input.click();
+      return;
+    }
+    if (handle) await addLive2DRootHandle(handle);
+    return;
+  }
+  if (input) input.click();
+}
+
+async function addLive2DRootHandle(handle) {
+  await ensureLive2D();
+  const lib = await ensureLive2DLibrary();
+  const name = (handle && handle.name) || '模型文件夹';
+  setLive2DStatus(`正在扫描“${name}”里的模型…`);
+  let scan;
+  try {
+    scan = await lib.scanDirectoryHandle(handle);
+  } catch (err) {
+    setLive2DStatus(`扫描“${name}”失败：${String((err && err.message) || err)}`, 'error');
+    return null;
+  }
+  if (!scan.entries.length) {
+    const firstErr = scan.errors && scan.errors[0];
+    setLive2DStatus(`“${name}”里没有找到可用的模型（.model3.json / .model.json）${firstErr ? `；${firstErr.path} 解析失败：${firstErr.error}` : ''}。请选择包含模型的总文件夹（模型可以放在子文件夹里）`, 'error');
+    renderLive2DLibrary();
+    return null;
+  }
+  let root = null;
+  for (const existing of live2dLibrary.roots) {
+    if (existing.transient || !existing.handle) continue;
+    if (await lib.sameHandle(existing.handle, handle)) { root = existing; break; }
+  }
+  let isNew = false;
+  if (!root) {
+    root = {
+      id: live2dRootId(), name, handle, files: null, transient: false,
+      permission: 'granted', entries: [], scanInfo: null, scanError: '',
+    };
+    live2dLibrary.roots.push(root);
+    isNew = true;
+  }
+  root.permission = 'granted';
+  applyLive2DScan(root, scan);
+  await persistLive2DRoots();
+  renderLive2DLibrary();
+  const n = root.entries.length;
+  const trunc = scan.truncated ? '（文件夹内容过多，只列出前 300 个）' : '';
+  if (!isNew && live2dLibrary.activeKey && root.entries.some((e) => e.key === live2dLibrary.activeKey)) {
+    setLive2DStatus(`已重新扫描“${root.name}”：${n} 个模型${trunc}`, 'ok');
+    return root;
+  }
+  const suffix = n > 1 ? ` · 文件夹共 ${n} 个模型，可在左侧列表切换${trunc}` : trunc;
+  await loadLive2DEntry(root.entries[0], { statusSuffix: suffix });
+  return root;
+}
+
+async function addLive2DFilesRoot(files) {
+  await ensureLive2DLibrary();
+  const lib = live2dLib;
+  const scan = await lib.scanFileList(files);
+  if (!scan.entries.length) {
+    const firstErr = scan.errors && scan.errors[0];
+    setLive2DStatus(`没有找到可加载的 Live2D 模型：请确认文件夹里有 .model3.json / .model.json${firstErr ? `（${firstErr.path} 解析失败：${firstErr.error}）` : ''}`, 'error');
+    return null;
+  }
+  const root = {
+    id: live2dRootId(), name: scan.rootName || '模型文件夹', handle: null,
+    files: Array.from(files), transient: true, permission: 'granted',
+    entries: [], scanInfo: null, scanError: '',
+  };
+  applyLive2DScan(root, scan);
+  live2dLibrary.roots.push(root);
+  lib.saveLastModel('');
+  renderLive2DLibrary();
+  return root;
+}
+
+async function addLive2DFilesFromUi(files) {
+  await ensureLive2D();
+  setLive2DStatus('正在扫描所选文件夹里的模型…');
+  const root = await addLive2DFilesRoot(files);
+  if (!root) return null;
+  const n = root.entries.length;
+  const suffix = n > 1 ? ` · 本次共扫描到 ${n} 个模型，可点列表切换` : '';
+  return loadLive2DEntry(root.entries[0], { statusSuffix: suffix });
+}
+
+async function loadLive2DEntryByKey(key) {
+  const found = live2dEntryByKey(key);
+  if (!found) {
+    setLive2DStatus('这个模型已不在模型库里（文件夹可能被移除）；请重新选择文件夹', 'error');
+    return null;
+  }
+  return loadLive2DEntry(found.entry);
+}
+
+async function loadLive2DEntry(entry, opts = {}) {
+  await ensureLive2D();
+  await ensureLive2DLibrary();
+  if (!live2dView || !entry) return null;
+  const root = live2dLibrary.roots.find((r) => r.id === entry.rootId);
+  if (!root) {
+    setLive2DStatus('模型所在的文件夹已被移除；请重新选择文件夹', 'error');
+    return null;
+  }
+  if (root.permission !== 'granted') {
+    setLive2DStatus(`“${root.name}”需要重新授权：点文件夹上的“重新连接”`, 'error');
+    return null;
+  }
+  if (live2dLibrary.loadingKey === entry.key) return null;
+  const seq = ++live2dLoadSeq;
+  live2dLibrary.loadingKey = entry.key;
+  entry.error = '';
+  syncLive2DSelection();
+  setLive2DStatus(`正在加载 ${entry.name}（${entry.kind === 4 ? 'moc3' : 'moc2'}）…`);
+  let missing = [];
+  try {
+    const mod = await import('./live2d.js');
+    let info;
+    if (root.transient) {
+      info = await mod.buildModelFromFiles(root.files || [], { modelPath: entry.modelPath });
+    } else {
+      const read = await live2dLib.readModelFilesFromHandle(root.handle, entry);
+      missing = read.missing || [];
+      info = await mod.buildModelFromFiles(read.files, { modelPath: entry.modelPath });
+    }
+    if (seq !== live2dLoadSeq) return null;
+    const r = await live2dView.loadModel(info);
+    if (seq !== live2dLoadSeq) return null;
+    live2dLoaded = true;
+    document.querySelector('.page-live2d')?.classList.add('has-model');
+    live2dLibrary.activeKey = entry.key;
+    live2dLibrary.loadingKey = '';
+    entry.error = '';
+    live2dView.resize();
+    renderLive2DAll(r);
+    live2dView.setAuto(live2dAuto);
+    syncLive2DSelection();
+    saveLastLive2DSelection(entry.key, root);
+    const suffix = opts.statusSuffix || '';
+    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3 / Cubism 3-4' : 'moc2 / Cubism 2'}）· 动作组 ${r.motions.length} · 表情 ${r.expressions.length} · 互动 ${r.quickReactions.length}${mappingSummary(r)}${suffix}`, 'ok');
+    return info;
+  } catch (err) {
+    if (seq === live2dLoadSeq) {
+      live2dLibrary.loadingKey = '';
+      const msg = String((err && err.message) || err);
+      entry.error = msg;
+      if (!live2dView.model) {
+        live2dLoaded = false;
+        document.querySelector('.page-live2d')?.classList.remove('has-model');
+      }
+      syncLive2DSelection();
+      const setupHint = /无法加载 Live2D 运行库|Could not find Cubism|Failed to start up|Live2D 运行库/i.test(msg)
+        ? '（缺少 Live2D 运行时：按 docs/LIVE2D_SETUP.md 放置 Cubism Core / live2d4.js）' : '';
+      const fileHint = /doesn't exist in given files|Failed to load|Not Found|could not load/i.test(msg)
+        ? '（模型文件夹不完整：请选择 / 拖入包含 moc、贴图、动作的完整模型文件夹；若模型引用了上级目录的资源，请选择它的上级总文件夹）' : '';
+      const missHint = missing.length ? `；缺少 ${missing.length} 个引用文件：${missing.slice(0, 3).join('、')}${missing.length > 3 ? '…' : ''}` : '';
+      setLive2DStatus(`“${entry.name}”加载失败：${msg}${setupHint}${fileHint}${missHint}`, 'error');
+      console.error('[live2d] model load failed', err);
+    }
+    return null;
+  }
+}
+
+async function rescanLive2DRoot(root, opts = {}) {
+  const lib = live2dLib;
+  if (!lib || !root) return null;
+  if (!opts.silent) setLive2DStatus(`正在重新扫描“${root.name}”…`);
+  let scan;
+  try {
+    scan = root.transient ? await lib.scanFileList(root.files || []) : await lib.scanDirectoryHandle(root.handle);
+  } catch (err) {
+    root.scanError = String((err && err.message) || err);
+    if (!opts.silent) setLive2DStatus(`扫描“${root.name}”失败：${root.scanError}`, 'error');
+    return null;
+  }
+  applyLive2DScan(root, scan);
+  root.permission = 'granted';
+  if (live2dLibrary.activeKey && live2dLibrary.activeKey.startsWith(root.id + ':') && !root.entries.some((e) => e.key === live2dLibrary.activeKey)) {
+    live2dLibrary.activeKey = '';
+  }
+  renderLive2DLibrary();
+  if (!opts.silent) {
+    setLive2DStatus(root.entries.length
+      ? `已重新扫描“${root.name}”：${root.entries.length} 个模型${scan.truncated ? '（结果过多，只显示前 300 个）' : ''}`
+      : `“${root.name}”里没有找到模型`, root.entries.length ? 'ok' : 'error');
+  }
+  return root;
+}
+
+async function rescanAllLive2DRoots() {
+  await ensureLive2D();
+  await ensureLive2DLibrary();
+  if (!live2dLibrary.roots.length) {
+    setLive2DStatus('还没有添加文件夹：先点“选择文件夹（扫描全部模型）”', 'error');
+    return;
+  }
+  setLive2DStatus('正在重新扫描已添加的文件夹…');
+  for (const root of live2dLibrary.roots) {
+    if (root.permission !== 'granted') continue;
+    await rescanLive2DRoot(root, { silent: true });
+  }
+  renderLive2DLibrary();
+  await persistLive2DRoots();
+  setLive2DStatus(`已重新扫描：${live2dLibrary.roots.length} 个文件夹 · ${live2dAllModels().length} 个模型`, 'ok');
+}
+
+async function reconnectLive2DRoot(root) {
+  if (!live2dLib || !root || !root.handle) return;
+  setLive2DStatus(`正在请求读取“${root.name}”的权限…`);
+  const perm = await live2dLib.requestHandlePermission(root.handle);
+  if (perm !== 'granted') {
+    setLive2DStatus(`没有获得“${root.name}”的读取权限，无法加载里面的模型`, 'error');
+    return;
+  }
+  let scan;
+  try { scan = await live2dLib.scanDirectoryHandle(root.handle); }
+  catch (err) {
+    setLive2DStatus(`扫描“${root.name}”失败：${String((err && err.message) || err)}`, 'error');
+    return;
+  }
+  root.permission = 'granted';
+  applyLive2DScan(root, scan);
+  await persistLive2DRoots();
+  renderLive2DLibrary();
+  if (!root.entries.length) {
+    setLive2DStatus(`“${root.name}”里没有找到可用的模型（.model3.json / .model.json）`, 'error');
+    return;
+  }
+  if (live2dLibrary.activeKey && root.entries.some((e) => e.key === live2dLibrary.activeKey)) {
+    setLive2DStatus(`已重新连接“${root.name}”：${root.entries.length} 个模型`, 'ok');
+    return;
+  }
+  const last = live2dLib.loadLastModel();
+  const lastEntry = last && last.startsWith(root.id + ':') ? root.entries.find((e) => e.key === last) : null;
+  await loadLive2DEntry(lastEntry || root.entries[0], { statusSuffix: ` · 文件夹共 ${root.entries.length} 个模型` });
+}
+
+async function removeLive2DRoot(root) {
+  if (!root) return;
+  const wasActive = root.entries.some((e) => e.key === live2dLibrary.activeKey);
+  live2dLibrary.roots = live2dLibrary.roots.filter((r) => r !== root);
+  if (wasActive) {
+    live2dLibrary.activeKey = '';
+    live2dLibrary.loadingKey = '';
+    if (live2dLib) live2dLib.saveLastModel('');
+  }
+  live2dLibrary.query = '';
+  const searchEl = $('live2dSearch');
+  if (searchEl) searchEl.value = '';
+  await persistLive2DRoots();
+  renderLive2DLibrary();
+  setLive2DStatus(wasActive
+    ? `已移除文件夹“${root.name}”；当前模型仍留在舞台上，可从列表选择其它模型`
+    : `已移除文件夹“${root.name}”`, 'ok');
+}
+
+async function handleLive2DRootAction(root, action) {
+  await ensureLive2DLibrary();
+  if (action === 'remove') return removeLive2DRoot(root);
+  if (action === 'reconnect') return reconnectLive2DRoot(root);
+  if (action === 'rescan') return rescanLive2DRoot(root);
+  return null;
+}
+
 async function loadLive2DDemo(kind) {
   await ensureLive2D();
   if (!live2dView) return;
+  await ensureLive2DLibrary().catch(() => {});
   setLive2DStatus(`正在加载示例 ${kind === 'moc2' ? 'moc2' : 'moc3'} 模型…`);
   try {
     const mod = await import('./live2d.js');
@@ -2155,12 +2727,21 @@ async function loadLive2DDemo(kind) {
     const info = await mod.buildModelFromUrl(url);
     const r = await live2dView.loadModel(info);
     live2dLoaded = true;
+    document.querySelector('.page-live2d')?.classList.add('has-model');
+    live2dLibrary.activeKey = `example:${kind}`;
+    live2dLibrary.loadingKey = '';
     live2dView.resize();
     renderLive2DAll(r);
     live2dView.setAuto(live2dAuto);
+    syncLive2DSelection();
+    if (live2dLib) live2dLib.saveLastModel(`example:${kind}`);
     setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3 / Cubism 3-4' : 'moc2 / Cubism 2'}）· 表情 ${r.expressions.length} · 动作组 ${r.motions.length} · 互动 ${r.quickReactions.length}${mappingSummary(r)}`, 'ok');
   } catch (err) {
     console.error('[live2d] demo load failed', err);
+    if (!live2dView.model) {
+      live2dLoaded = false;
+      document.querySelector('.page-live2d')?.classList.remove('has-model');
+    }
     setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
   }
 }
@@ -2168,38 +2749,50 @@ async function loadLive2DDemo(kind) {
 async function loadLive2DModelUrl(url) {
   await ensureLive2D();
   if (!live2dView) return;
+  await ensureLive2DLibrary().catch(() => {});
   setLive2DStatus('正在加载模型 URL…');
   try {
     const mod = await import('./live2d.js');
     const info = await mod.buildModelFromUrl(url);
     const r = await live2dView.loadModel(info);
     live2dLoaded = true;
+    document.querySelector('.page-live2d')?.classList.add('has-model');
+    live2dLibrary.activeKey = `url:${url}`;
+    live2dLibrary.loadingKey = '';
     live2dView.resize();
     renderLive2DAll(r);
     live2dView.setAuto(live2dAuto);
+    syncLive2DSelection();
+    if (live2dLib) live2dLib.saveLastModel(`url:${url}`);
     setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3' : 'moc2'}）· 表情 ${r.expressions.length} 个 · 动作组 ${r.motions.length} 个 · 互动 ${r.quickReactions.length}${mappingSummary(r)}`, 'ok');
   } catch (err) {
     console.error('[live2d] url load failed', err);
+    if (!live2dView.model) {
+      live2dLoaded = false;
+      document.querySelector('.page-live2d')?.classList.remove('has-model');
+    }
     setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
   }
 }
 
-async function loadLive2DFiles(files) {
+async function loadLive2DFiles(files, opts = {}) {
   await ensureLive2D();
   if (!live2dView) return;
   setLive2DStatus('正在解析模型文件夹…');
   try {
-    const mod = await import('./live2d.js');
-    const info = await mod.buildModelFromFiles(files);
-    const r = await live2dView.loadModel(info);
-    live2dLoaded = true;
-    live2dView.resize();
-    renderLive2DAll(r);
-    live2dView.setAuto(live2dAuto);
-    setLive2DStatus(`已加载 ${info.name}（${info.kind === 4 ? 'moc3' : 'moc2'}）· 表情 ${r.expressions.length} 个 · 动作组 ${r.motions.length} 个 · 互动 ${r.quickReactions.length}${mappingSummary(r)}`, 'ok');
+    const root = await addLive2DFilesRoot(files);
+    if (!root) return null;
+    let entry = root.entries[0];
+    if (opts && opts.modelPath) {
+      const want = String(opts.modelPath).replace(/\\/g, '/');
+      entry = root.entries.find((e) => e.modelPath === want || e.modelPath.endsWith('/' + want)) || entry;
+    }
+    const info = await loadLive2DEntry(entry);
+    return info || null;
   } catch (err) {
     console.error('[live2d] load failed', err);
     setLive2DStatus(`模型加载失败：${(err && err.message) || err}`, 'error');
+    return null;
   }
 }
 
@@ -4448,10 +5041,35 @@ window.__demo = {
       ready: !!live2dView,
       loaded: live2dLoaded,
       auto: live2dAuto,
+      activeKey: live2dLibrary.activeKey,
+      library: live2dLibrarySnapshot(),
       instance: live2dView,
       expressionHints: live2dView ? live2dView.exprHints.map((h) => ({ ...h })) : [],
       quickReactions: live2dView ? live2dView.quickReactions.map((r) => ({ ...r })) : [],
       hitAreas: live2dView ? live2dView.hitAreas.slice() : [],
+    };
+  },
+  get live2dLibrary() {
+    return {
+      snapshot: () => live2dLibrarySnapshot(),
+      addFiles: (files) => addLive2DFilesFromUi(files),
+      addHandle: (handle) => addLive2DRootHandle(handle),
+      loadKey: (key) => loadLive2DEntryByKey(key),
+      rescan: (rootId) => {
+        const root = live2dLibrary.roots.find((r) => r.id === rootId);
+        return root ? rescanLive2DRoot(root) : Promise.resolve(null);
+      },
+      reconnect: (rootId) => {
+        const root = live2dLibrary.roots.find((r) => r.id === rootId);
+        return root ? reconnectLive2DRoot(root) : Promise.resolve(null);
+      },
+      remove: (rootId) => {
+        const root = live2dLibrary.roots.find((r) => r.id === rootId);
+        return root ? removeLive2DRoot(root) : Promise.resolve(null);
+      },
+      rescanAll: () => rescanAllLive2DRoots(),
+      pick: () => pickLive2DFolder(),
+      restore: () => restoreLastLive2DModel(),
     };
   },
   get particles() { return { loaded: !!particleLib, loading: !!particleLoadPromise, state: particleLib ? particleLib.state : null, effects: particleLib ? particleLib.effects : [] }; },

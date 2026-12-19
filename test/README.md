@@ -41,12 +41,15 @@ Live2D Cubism Core、`vendor/live2d4.js`、`vendor/live2d2.js`；这些文件已
   `wake-gesture` 覆盖张掌 + 食指下指的纯函数与浏览器端切换 / 驻留 / 防重复 / 错误姿态 / 开关持久化）
 - 摄像头 / 模型：`camera-select.mjs`、`camera-pages.mjs`、`real-swipe.mjs`、`features.mjs`、
   `multiface.mjs`
-- Live2D：`live2d.mjs`、`live2d-follow.mjs`、`live2d-interactions.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
+- Live2D：`live2d.mjs`、`live2d-follow.mjs`、`live2d-interactions.mjs`、`live2d-library.mjs`、`auto-map.mjs`、`mic.mjs`、`perf.mjs`
   （`auto-map` 现在断言 20/20 角色映射、参数范围与读回一致；`live2d-follow` 对 Haru 与
   Shizuku 各做 8 秒真实跟随并断言 `followed:true`；`live2d-interactions` 不需要摄像头 / y4m，
   验证语义表情标签、鼠标看向、点击命中摸头 / 戳脸 / 戳身体、长按抚摸、拖动与双击复位、
-  自动待机动作 / 随机表情、待机表演开关与 moc2 + moc3 兼容；需要 `test/assets/live2d/{haru,shizuku}`，
-  私有模型不在测试中引用）
+  自动待机动作 / 随机表情、待机表演开关与 moc2 + moc3 兼容；`live2d-library` 不需要摄像头 / y4m，
+  纯 Node 单元覆盖总文件夹递归扫描 / 跳过目录 / 坏 JSON / 按模型引用收集文件（含跨目录音效）/ 目录句柄读取，
+  浏览器 E2E 覆盖一个文件夹列出全部模型、切换 / 搜索 / 移除、模拟 `showDirectoryPicker` 走目录句柄加载、
+  重复选择去重、IndexedDB 文件夹恢复与空文件夹状态、示例自动恢复和显式参数优先；两者需要
+  `test/assets/live2d/{haru,shizuku}`，私有模型不在测试中引用）
 - 输出 / 服务：`output.mjs`、`cache.mjs`、`bridge-auto.mjs`、`bridge-gestures.mjs`
 - 全局指向 / 悬浮圆环：`global-pointer.mjs`（`preset=system` + `overlay=1` + `bridgeDry=1` 驱动系统指向状态机，
   不移动真实光标、不弹悬浮窗；真实悬浮窗由 `scripts/pointer_overlay.py` 与 bridge 单独验证）、

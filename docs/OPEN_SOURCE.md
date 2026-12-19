@@ -25,7 +25,8 @@ MIT 不带任何担保：软件按“现状”提供，出问题作者不承担�
 
 | 路径 | 内容 | 许可 |
 | --- | --- | --- |
-| `src/`、`index.html`、`styles.css` | 控制台、MediaPipe 手势 / 面部追踪、Live2D 集成（自动映射 + 待机表演 / 点击互动 / 表情语义）、粒子库（含手势 / 面部互动与页面内互动开关）、全局指向状态、无障碍沟通工作台 | MIT |
+| `src/`、`index.html`、`styles.css` | 控制台、MediaPipe 手势 / 面部追踪、Live2D 集成（模型库 + 自动映射 + 待机表演 / 点击互动 / 表情语义）、粒子库（含手势 / 面部互动与页面内互动开关）、全局指向状态、无障碍沟通工作台 | MIT |
+| `src/live2d-library.js` | Live2D 模型库：总文件夹递归扫描、多模型元数据、按模型引用收集文件、目录句柄 IndexedDB 记忆 | MIT |
 | `server.mjs` | 本地静态服务 + 手机无线摄像头配对 / HTTPS / 信令 | MIT |
 | `bridge/` | 本地 WebSocket 桥：全局按键、系统鼠标、VMC / OSC、全局指向环转发、语音命令白名单系统动作 | MIT |
 | `remote/` | 手机端配对页面（WebRTC、前后摄、Wake Lock） | MIT |
@@ -40,6 +41,8 @@ MIT 不带任何担保：软件按“现状”提供，出问题作者不承担�
 更细的第三方组件、版权人和依赖清单见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
 
 Live2D 的“待机表演 / 点击互动”层（`src/live2d.js` 内的待机导演、表情语义分类、`hitTest` 命中 → 动作映射、抚摸 / 拖动 / 快捷按钮）是项目自写实现，没有新增第三方依赖；交互设计参考了 VTube Studio（待机动作 / 快捷键 / 看向指针 / 触摸反射）、live2d-widget（Idle / TapBody / 随机表情）、pixi-live2d-display（`tap` / `focus` / `expression` / `hitAreas` 接口）与 Inochi2D 等公开项目的做法，未复制其代码；参考链接见 [LIVE2D_SETUP.md](LIVE2D_SETUP.md) 第 5.1 节。
+
+模型库（`src/live2d-library.js`）同样为项目自写，使用浏览器标准的 File System Access API、`<input webkitdirectory>`、IndexedDB 与 File / Blob；没有引入第三方文件选择器或数据库库。目录句柄只保存在本机浏览器 IndexedDB（`mos-live2d-library`），模型内容仍从本地磁盘读取，不上传；不选文件夹时不会读取任何本地目录。
 
 摄像头画面与麦克风音频都在本机浏览器 / WebView2 内处理，不上传、不录制。粒子库的手势 / 面部互动复用同一套本机追踪：只把指尖、鼻尖、张嘴 / 微笑等坐标和数值变成粒子反馈，不显示摄像头画面；离开粒子页会停止输入并释放 WebGL 资源。第三方运行库（如 MediaPipe）的指标上报说明见 `THIRD_PARTY_NOTICES.md`。
 

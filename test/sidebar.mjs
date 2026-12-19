@@ -68,7 +68,12 @@ assert.ok(afterNav.pageLabel.includes('Live2D'));
 
 // 面板显示 / 隐藏
 await page.click('#panelToggle');
-await sleep(500);
+// 进入 Live2D 页时引擎 / 模型库初始化可能占用主线程，给面板收起动画留足时间再读 opacity
+await page.waitForFunction(() => {
+  const el = document.getElementById('panel');
+  return el.classList.contains('hidden') && parseFloat(getComputedStyle(el).opacity) < 0.2;
+}, { timeout: 6000 }).catch(() => {});
+await sleep(120);
 const panelHidden = await page.evaluate(() => ({
   hidden: document.getElementById('panel').classList.contains('hidden'),
   opacity: getComputedStyle(document.getElementById('panel')).opacity,

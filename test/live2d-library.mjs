@@ -1,0 +1,483 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import puppeteer from 'puppeteer-core';
+import {
+  collectModelFilePaths,
+  loadSavedRoots,
+  normalizeRelPath,
+  readModelFilesFromHandle,
+  resolveModelRef,
+  rootNameFromFiles,
+  saveSavedRoots,
+  scanDirectoryHandle,
+  scanFileList,
+} from '../src/live2d-library.js';
+
+// Live2D 模型库回归：
+// A. 纯 Node 单元：文件夹递归扫描（moc3 + moc2 混在一个总文件夹）、跳过隐藏/依赖目录、
+//    按模型引用收集文件（含跨目录音效）、从目录句柄读文件、坏 JSON 容错；
+// B. 浏览器 E2E：选择总文件夹（拖入/回退 FileList）→ 列出全部模型 → 切换；
+//    模拟 showDirectoryPicker 走目录句柄加载 / 同文件夹重复选择 / 移除文件夹；
+//    IndexedDB 记住文件夹（用可克隆的假句柄验证存取与“没有找到模型”状态）；
+//    上次模型自动恢复（示例）；显式 ?live2d= 参数优先。
+// 只使用官方示例 Haru / Shizuku；私有模型不参与测试、不出现在输出里。
+
+const ASSETS = path.resolve('test/assets/live2d');
+const HARU_DIR = path.join(ASSETS, 'haru');
+const SHIZUKU_DIR = path.join(ASSETS, 'shizuku');
+const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const BASE = process.env.MOS_BASE || 'http://127.0.0.1:4173';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function listFiles(dir, base = dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) listFiles(p, base, out);
+    else out.push(path.relative(base, p).replace(/\\/g, '/'));
+  }
+  return out;
+}
+
+// 用本地 Haru / Shizuku 构造一个内存里的“目录句柄”，模拟 File System Access API。
+// 只暴露这两个官方示例目录，避免私有模型被扫描进测试输出。
+function makeMockRoot(dir) {
+  const makeDir = (abs, name) => {
+    const entries = fs.readdirSync(abs, { withFileTypes: true });
+    const handle = {
+      kind: 'directory',
+      name,
+      async *entries() {
+        for (const e of entries) {
+          if (e.isDirectory()) yield [e.name, makeDir(path.join(abs, e.name), e.name)];
+          else {
+            yield [e.name, {
+              kind: 'file', name: e.name,
+              async getFile() { return new File([fs.readFileSync(path.join(abs, e.name))], e.name); },
+            }];
+          }
+        }
+      },
+      async getDirectoryHandle(n) {
+        const hit = entries.find((e) => e.isDirectory() && e.name === n);
+        if (!hit) throw new Error('NotFound: ' + n);
+        return makeDir(path.join(abs, n), n);
+      },
+      async getFileHandle(n) {
+        const hit = entries.find((e) => e.isFile() && e.name === n);
+        if (!hit) throw new Error('NotFound: ' + n);
+        return { kind: 'file', name: n, async getFile() { return new File([fs.readFileSync(path.join(abs, n))], n); } };
+      },
+      async isSameEntry(other) { return other === handle; },
+      async queryPermission() { return 'granted'; },
+      async requestPermission() { return 'granted'; },
+    };
+    return handle;
+  };
+  // 根目录只暴露 haru / shizuku 两个子目录（不枚举 test/assets/live2d 里的其它模型）
+  const rootEntries = ['haru', 'shizuku'].map((n) => [n, makeDir(path.join(dir, n), n)]);
+  const root = {
+    kind: 'directory', name: 'examples',
+    async *entries() { for (const [n, h] of rootEntries) yield [n, h]; },
+    async getDirectoryHandle(n) { const hit = rootEntries.find(([name]) => name === n); if (!hit) throw new Error('NotFound: ' + n); return hit[1]; },
+    async getFileHandle(n) { throw new Error('NotFound: ' + n); },
+    async isSameEntry(other) { return other === root; },
+    async queryPermission() { return 'granted'; },
+    async requestPermission() { return 'granted'; },
+  };
+  return root;
+}
+
+// ---------- A. 纯 Node 单元 ----------
+assert.equal(normalizeRelPath('a\\b/./c/../d'), 'a/b/d');
+assert.equal(resolveModelRef('models/haru/haru.model3.json', '../shared/a.png'), 'models/shared/a.png');
+assert.equal(resolveModelRef('models/haru/haru.model3.json', '../../shared.png'), 'shared.png');
+assert.equal(resolveModelRef('models/haru/haru.model3.json', '../../../escape.png'), '');
+assert.equal(resolveModelRef('models/haru/haru.model3.json', 'https://example.com/a.png'), '');
+assert.equal(resolveModelRef('models/haru/haru.model3.json', 'sounds/a.mp3?x=1'), 'models/haru/sounds/a.mp3');
+
+const mockRoot = makeMockRoot(ASSETS);
+const scan = await scanDirectoryHandle(mockRoot);
+assert.equal(scan.rootName, 'examples');
+assert.equal(scan.entries.length, 2, `应扫描到 2 个示例模型：${JSON.stringify(scan.entries.map((e) => e.modelPath))}`);
+const [haruMeta, shizukuMeta] = scan.entries;
+assert.equal(haruMeta.modelPath, 'haru/haru_greeter_t03.model3.json');
+assert.equal(haruMeta.kind, 4);
+assert.equal(haruMeta.name, 'haru_greeter_t03');
+assert.equal(haruMeta.motionCount, 2);
+assert.equal(haruMeta.expressionCount, 8);
+assert.equal(shizukuMeta.modelPath, 'shizuku/shizuku.model.json');
+assert.equal(shizukuMeta.kind, 2);
+assert.equal(shizukuMeta.name, 'shizuku');
+assert.equal(shizukuMeta.motionCount, 6);
+assert.equal(shizukuMeta.expressionCount, 4);
+assert.equal(scan.errors.length, 0);
+
+// 嵌套 + 跳过隐藏目录 / node_modules / dist；坏 JSON 记入 errors 但不拖垮其它模型
+const wrapped = {
+  kind: 'directory', name: 'library',
+  async *entries() {
+    yield ['.hidden', { kind: 'directory', name: '.hidden', async *entries() { yield ['secret.model3.json', { kind: 'file', name: 'secret.model3.json', async getFile() { return new File(['{}'], 'secret.model3.json'); } }]; } }];
+    yield ['node_modules', { kind: 'directory', name: 'node_modules', async *entries() { yield ['dep.model3.json', { kind: 'file', name: 'dep.model3.json', async getFile() { return new File(['{}'], 'dep.model3.json'); } }]; } }];
+    yield ['sets', {
+      kind: 'directory', name: 'sets',
+      async *entries() {
+        yield ['nested', { kind: 'directory', name: 'nested', async *entries() { yield ['deep.model3.json', { kind: 'file', name: 'deep.model3.json', async getFile() { return new File([JSON.stringify({ FileReferences: { Moc: 'deep.moc3', Textures: ['t.png'], Motions: { Idle: [{ File: 'm.motion3.json' }] } } })], 'deep.model3.json'); } }]; } }];
+        yield ['broken.model3.json', { kind: 'file', name: 'broken.model3.json', async getFile() { return new File(['{bad json'], 'broken.model3.json'); } }];
+      },
+    }];
+  },
+};
+const nested = await scanDirectoryHandle(wrapped);
+assert.deepEqual(nested.entries.map((e) => e.modelPath), ['sets/nested/deep.model3.json']);
+assert.equal(nested.errors.length, 1);
+assert.ok(nested.errors[0].path.endsWith('broken.model3.json'));
+
+// 按引用收集：Haru 需要跨目录引用 shizuku 的 Tap 音效；Shizuku 的 moc2 文件也都收集到
+const haruJson = JSON.parse(fs.readFileSync(path.join(HARU_DIR, 'haru_greeter_t03.model3.json'), 'utf8'));
+const haruRefs = collectModelFilePaths(haruMeta.modelPath, haruJson);
+assert.ok(haruRefs.includes('haru/haru_greeter_t03.model3.json'));
+assert.ok(haruRefs.includes('haru/haru_greeter_t03.moc3'));
+assert.ok(haruRefs.some((p) => p.endsWith('.motion3.json')));
+assert.ok(haruRefs.some((p) => p.endsWith('.exp3.json')));
+assert.ok(haruRefs.some((p) => p.endsWith('.png')));
+assert.ok(haruRefs.some((p) => p.startsWith('shizuku/sounds/')), `Haru 的 Tap 音效在 shizuku/sounds，应被收集：${JSON.stringify(haruRefs)}`);
+assert.equal(haruRefs.some((p) => p.startsWith('..')), false);
+assert.equal(new Set(haruRefs).size, haruRefs.length);
+
+const shizukuJson = JSON.parse(fs.readFileSync(path.join(SHIZUKU_DIR, 'shizuku.model.json'), 'utf8'));
+const shizukuRefs = collectModelFilePaths(shizukuMeta.modelPath, shizukuJson);
+assert.ok(shizukuRefs.includes('shizuku/shizuku.model.json'));
+assert.ok(shizukuRefs.includes('shizuku/shizuku.moc'));
+assert.ok(shizukuRefs.some((p) => p.endsWith('.mtn')));
+assert.ok(shizukuRefs.some((p) => p.endsWith('.mp3')));
+
+const haruRead = await readModelFilesFromHandle(mockRoot, haruMeta);
+assert.equal(haruRead.missing.length, 0);
+assert.equal(haruRead.files.length, haruRefs.length);
+assert.equal(haruRead.files[0].webkitRelativePath, 'haru/haru_greeter_t03.model3.json');
+assert.ok(haruRead.files.every((f) => f.webkitRelativePath && !f.webkitRelativePath.startsWith('..')));
+assert.ok(haruRead.files.every((f) => f.size > 0));
+const shizukuRead = await readModelFilesFromHandle(mockRoot, shizukuMeta);
+assert.equal(shizukuRead.missing.length, 0);
+assert.ok(shizukuRead.files.length >= 40);
+assert.equal(shizukuRead.files[0].webkitRelativePath, 'shizuku/shizuku.model.json');
+
+// 模拟拖入 / webkitdirectory：File 只有 relPath 或 webkitRelativePath
+const fakeFiles = [
+  Object.assign(new File([JSON.stringify({ FileReferences: { Moc: 'a.moc3', Textures: [], Motions: { Idle: [{ File: 'i.motion3.json' }] } } })], 'a.model3.json'), { relPath: 'pack/a/a.model3.json' }),
+  Object.assign(new File([JSON.stringify({ FileReferences: { model: 'b.moc', Textures: [] } })], 'b.model.json'), { relPath: 'pack/b/b.model.json' }),
+  Object.assign(new File(['{}'], 'i.motion3.json'), { relPath: 'pack/a/i.motion3.json' }),
+  Object.assign(new File(['{bad'], 'broken.model3.json'), { relPath: 'pack/c/broken.model3.json' }),
+];
+const fileScan = await scanFileList(fakeFiles);
+assert.equal(fileScan.rootName, 'pack');
+assert.deepEqual(fileScan.entries.map((e) => e.modelPath), ['pack/a/a.model3.json', 'pack/b/b.model.json']);
+assert.equal(fileScan.errors.length, 1);
+assert.equal(rootNameFromFiles(fakeFiles), 'pack');
+
+// Node 下没有 IndexedDB 时应安全降级，不抛错
+assert.deepEqual(await loadSavedRoots(), []);
+assert.equal(await saveSavedRoots([{ id: 'x', name: 'x', handle: {} }]), false);
+console.log(JSON.stringify({ unit: { models: scan.entries.map((e) => e.name), haruFiles: haruRead.files.length, shizukuFiles: shizukuRead.files.length, nested: nested.entries.map((e) => e.modelPath), badJson: nested.errors.length } }));
+
+// ---------- B. 浏览器 E2E ----------
+const haruFiles = listFiles(HARU_DIR).map((rel) => ({ rel: 'haru/' + rel, url: '/test/assets/live2d/haru/' + rel }));
+const shizukuFiles = listFiles(SHIZUKU_DIR).map((rel) => ({ rel: 'shizuku/' + rel, url: '/test/assets/live2d/shizuku/' + rel }));
+const allFiles = [...haruFiles, ...shizukuFiles];
+
+const browser = await puppeteer.launch({
+  executablePath: CHROME, headless: true,
+  args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  defaultViewport: { width: 1600, height: 1000 },
+});
+const page = await browser.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+page.on('console', (m) => { const t = m.text(); if ((m.type() === 'error' || m.type() === 'warning') && !t.startsWith('INFO:') && !t.includes('OpenGL')) errors.push(t.slice(0, 200)); });
+fs.mkdirSync('test/shots', { recursive: true });
+
+async function openPage(query = '') {
+  await page.goto(BASE + '/?autostart=1&bridge=0&page=1' + query, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction('window.__ready === true');
+  await page.waitForFunction('window.__demo?.live2dLibrary?.snapshot().ready === true', { timeout: 20000 });
+  await sleep(250);
+}
+const snap = () => page.evaluate(() => window.__demo.live2dLibrary.snapshot());
+const cards = () => page.evaluate(() => Array.from(document.querySelectorAll('#live2dModelList .l2d-model')).map((e) => ({
+  key: e.dataset.modelKey, name: e.querySelector('.l2d-model-name')?.textContent || '',
+  meta: e.querySelector('.l2d-model-path')?.textContent || '', state: e.querySelector('.l2d-model-state')?.textContent || '',
+  active: e.classList.contains('is-active'), kind: e.querySelector('.l2d-kind')?.textContent || '',
+})));
+async function clickCard(key) {
+  await page.evaluate((k) => { const el = [...document.querySelectorAll('#live2dModelList .l2d-model')].find((e) => e.dataset.modelKey === k); el?.click(); }, key);
+}
+
+// 1) 空状态：引导清楚、未加载模型时不显示互动控件
+await openPage();
+let s0 = await snap();
+assert.equal(s0.count, 0);
+assert.equal(s0.activeKey, '');
+assert.equal(await page.evaluate(() => document.getElementById('live2dPick').textContent.includes('扫描全部模型')), true);
+assert.equal(await page.evaluate(() => document.querySelectorAll('#live2dModelList .l2d-empty').length), 1);
+assert.equal(await page.evaluate(() => document.getElementById('live2dSearch').hidden), true);
+assert.equal(await page.evaluate(() => document.querySelector('.page-live2d').classList.contains('has-model')), false);
+const emptyInfo = await page.evaluate(() => ({
+  empty: document.querySelector('.l2d-empty')?.textContent.replace(/\s+/g, ' ').trim() || '',
+  status: document.getElementById('live2dStatus').textContent,
+  controlsHidden: ['.live2d-motion', '.live2d-exprs', '.live2d-quick', '.live2d-live']
+    .every((s) => getComputedStyle(document.querySelector('.page-live2d ' + s)).display === 'none'),
+  rescanDisabled: document.getElementById('live2dRescanAll').disabled,
+}));
+assert.ok(emptyInfo.empty.includes('选择文件夹') && emptyInfo.empty.includes('示例'));
+assert.ok(emptyInfo.status.includes('就绪'), `空状态应提示引擎就绪：${emptyInfo.status}`);
+assert.equal(emptyInfo.controlsHidden, true, '没有模型时应隐藏动作 / 表情控件');
+assert.equal(emptyInfo.rescanDisabled, true, '没有文件夹时重新扫描应禁用');
+
+// 2) 模拟拖入 / 回退 FileList：一个总路径下同时有 Haru(moc3) 与 Shizuku(moc2)
+const added = await page.evaluate(async (list) => {
+  const files = [];
+  for (const { rel, url } of list) {
+    const blob = await (await fetch(url)).blob();
+    const name = rel.split('/').pop();
+    const f = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    try { Object.defineProperty(f, 'webkitRelativePath', { value: rel, configurable: true }); } catch {}
+    files.push(f);
+  }
+  const info = await window.__demo.live2dLibrary.addFiles(files);
+  return { name: info && info.name };
+}, allFiles);
+assert.equal(added.name, 'haru_greeter_t03');
+await page.waitForFunction('window.__demo.live2d.loaded === true && window.__demo.live2d.instance?.kind === 4', { timeout: 60000 });
+await sleep(500);
+let s1 = await snap();
+assert.equal(s1.count, 2, `应列出 2 个模型：${JSON.stringify(s1.models)}`);
+assert.equal(s1.roots.length, 1);
+assert.equal(s1.roots[0].transient, true);
+assert.deepEqual(s1.models.map((m) => m.name), ['haru_greeter_t03', 'shizuku']);
+assert.deepEqual(s1.models.map((m) => m.kind), [4, 2]);
+assert.equal(s1.models[0].active, true);
+assert.ok(s1.models[0].motionCount === 2 && s1.models[0].expressionCount === 8);
+assert.ok(s1.models[1].motionCount === 6 && s1.models[1].expressionCount === 4);
+let c1 = await cards();
+assert.equal(c1.length, 2);
+assert.deepEqual(c1.map((c) => c.name), ['haru_greeter_t03', 'shizuku']);
+assert.deepEqual(c1.map((c) => c.kind), ['moc3', 'moc2']);
+assert.equal(c1[0].active, true);
+assert.equal(c1[0].state, '当前');
+assert.ok(c1[0].meta.includes('拖入的模型') && c1[0].meta.includes('haru/haru_greeter_t03.model3.json'));
+assert.equal(await page.evaluate(() => document.querySelector('.page-live2d').classList.contains('has-model')), true);
+assert.ok((await page.evaluate(() => document.getElementById('live2dExprs').children.length)) === 8);
+assert.ok((await page.evaluate(() => document.getElementById('live2dQuick').children.length)) === 2);
+const st1 = await page.evaluate(() => document.getElementById('live2dStatus').textContent);
+assert.ok(st1.includes('haru_greeter_t03') && st1.includes('本次共扫描到 2 个模型'), st1);
+const rootText = await page.evaluate(() => document.getElementById('live2dRoots').textContent.replace(/\s+/g, ' '));
+assert.ok(rootText.includes('拖入的模型') && rootText.includes('2 个模型') && rootText.includes('本次'), rootText);
+const stats = await page.evaluate(() => document.getElementById('live2dLibStats').textContent);
+assert.ok(stats.includes('1 个文件夹') && stats.includes('2 个模型'), stats);
+
+// 3) 搜索过滤（只有 2 个模型时输入框隐藏，但逻辑仍可用）
+await page.evaluate(() => {
+  const el = document.getElementById('live2dSearch');
+  el.value = 'shizuku';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await sleep(120);
+let cSearch = await cards();
+assert.deepEqual(cSearch.map((c) => c.name), ['shizuku']);
+await page.evaluate(() => {
+  const el = document.getElementById('live2dSearch');
+  el.value = 'no-such-model';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await sleep(100);
+assert.ok((await page.evaluate(() => document.querySelector('#live2dModelList .l2d-empty')?.textContent || '')).includes('没有匹配'));
+await page.evaluate(() => {
+  const el = document.getElementById('live2dSearch');
+  el.value = '';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await sleep(100);
+
+// 4) 切换模型：不重新选文件夹，直接点列表切到 Shizuku(moc2)，再切回 Haru(moc3)
+const shizukuKey = c1.find((c) => c.name === 'shizuku').key;
+const haruKey = c1.find((c) => c.name === 'haru_greeter_t03').key;
+await clickCard(shizukuKey);
+await page.waitForFunction('window.__demo.live2d.instance?.kind === 2 && window.__demo.live2d.instance?.modelName === "shizuku"', { timeout: 60000 });
+await sleep(500);
+let s2 = await snap();
+assert.ok(s2.activeKey.endsWith('shizuku/shizuku.model.json'));
+assert.equal(s2.models.find((m) => m.name === 'shizuku').active, true);
+assert.equal(s2.models.find((m) => m.name === 'haru_greeter_t03').active, false);
+assert.equal(await page.evaluate(() => document.querySelectorAll('#live2dExprs .btn').length), 4);
+assert.equal(await page.evaluate(() => document.querySelectorAll('#live2dQuick .btn').length), 5);
+let c2 = await cards();
+assert.equal(c2.find((c) => c.name === 'shizuku').state, '当前');
+assert.equal(c2.find((c) => c.name === 'haru_greeter_t03').state, '');
+assert.ok((await page.evaluate(() => document.getElementById('live2dStatus').textContent)).includes('shizuku'));
+await clickCard(haruKey);
+await page.waitForFunction('window.__demo.live2d.instance?.kind === 4', { timeout: 60000 });
+await sleep(400);
+assert.ok((await snap()).activeKey.endsWith('haru/haru_greeter_t03.model3.json'));
+
+// 5) 模拟 showDirectoryPicker：真实走目录句柄扫描 + 按模型引用读取文件加载
+await page.evaluate(async (list) => {
+  const entries = [];
+  for (const { rel, url } of list) {
+    const blob = await (await fetch(url)).blob();
+    const name = rel.split('/').pop();
+    const f = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    entries.push({ rel, file: f });
+  }
+  const tree = {};
+  for (const { rel, file } of entries) {
+    const parts = rel.split('/');
+    let node = tree;
+    for (let i = 0; i < parts.length - 1; i++) { node[parts[i]] = node[parts[i]] || {}; node = node[parts[i]]; }
+    node[parts[parts.length - 1]] = { __file: file };
+  }
+  function makeNode(node, name) {
+    const handle = {
+      kind: 'directory', name,
+      async *entries() {
+        for (const k of Object.keys(node)) {
+          const v = node[k];
+          if (v && v.__file) yield [k, { kind: 'file', name: k, async getFile() { return v.__file; } }];
+          else yield [k, makeNode(v, k)];
+        }
+      },
+      async getDirectoryHandle(n) {
+        const v = node[n];
+        if (!v || v.__file) throw new DOMException('NotFound', 'NotFoundError');
+        return makeNode(v, n);
+      },
+      async getFileHandle(n) {
+        const v = node[n];
+        if (!v || !v.__file) throw new DOMException('NotFound', 'NotFoundError');
+        return { kind: 'file', name: n, async getFile() { return v.__file; } };
+      },
+      async isSameEntry(other) { return other === handle; },
+      async queryPermission() { return 'granted'; },
+      async requestPermission() { return 'granted'; },
+    };
+    return handle;
+  }
+  const root = makeNode(tree, 'My Models');
+  window.__mockRoot = root;
+  window.showDirectoryPicker = async () => root;
+}, allFiles);
+await page.click('#live2dPick');
+await page.waitForFunction(() => {
+  const s = window.__demo.live2dLibrary.snapshot();
+  return s.roots.length === 2 && s.roots.some((r) => r.name === 'My Models' && r.entryCount === 2 && !r.transient);
+}, { timeout: 60000 });
+await page.waitForFunction(() => {
+  const s = window.__demo.live2dLibrary.snapshot();
+  const root = s.roots.find((r) => r.name === 'My Models');
+  return root && s.activeKey.startsWith(root.id + ':') && window.__demo.live2d.instance?.kind === 4;
+}, { timeout: 60000 });
+await sleep(500);
+let s3 = await snap();
+const myRoot = s3.roots.find((r) => r.name === 'My Models');
+assert.ok(myRoot && myRoot.entryCount === 2 && !myRoot.transient);
+assert.equal(s3.count, 4, `两个文件夹共 4 个模型：${JSON.stringify(s3.models.map((m) => m.name))}`);
+assert.equal(s3.models.filter((m) => m.rootId === myRoot.id).length, 2);
+assert.equal(await page.evaluate(() => document.querySelectorAll('#live2dModelList .l2d-model').length), 4);
+// 通过目录句柄加载的 Haru 应正常（这一步覆盖 readModelFilesFromHandle + buildModelFromFiles 的 modelPath 选择）
+assert.equal(await page.evaluate(() => window.__demo.live2d.instance?.modelName), 'haru_greeter_t03');
+const st3 = await page.evaluate(() => document.getElementById('live2dStatus').textContent);
+assert.ok(st3.includes('haru_greeter_t03') && st3.includes('文件夹共 2 个模型'), st3);
+// 切到经目录句柄加载的 Shizuku（moc2）
+const mockShizuku = s3.models.find((m) => m.rootId === myRoot.id && m.name === 'shizuku');
+await clickCard(mockShizuku.key);
+await page.waitForFunction('window.__demo.live2d.instance?.kind === 2 && window.__demo.live2d.instance?.modelName === "shizuku"', { timeout: 60000 });
+await sleep(500);
+assert.ok((await snap()).activeKey === mockShizuku.key);
+assert.equal(await page.evaluate(() => window.__demo.live2d.instance?.kind), 2);
+assert.ok((await page.evaluate(() => document.getElementById('live2dStatus').textContent)).includes('shizuku'));
+
+// 6) 同一个文件夹再选一次：去重、不重复添加；当前模型保持
+const beforeDup = await snap();
+await page.click('#live2dPick');
+await sleep(700);
+const afterDup = await snap();
+assert.equal(afterDup.roots.length, 2, '同一文件夹重复选择不应新增根');
+assert.equal(afterDup.count, 4);
+assert.equal(afterDup.activeKey, beforeDup.activeKey, '重复选同一文件夹应保持当前模型');
+assert.ok((await page.evaluate(() => document.getElementById('live2dStatus').textContent)).includes('已重新扫描'));
+
+// 截图供人工检查（test/shots 已被忽略；只含官方示例）
+await page.screenshot({ path: 'test/shots/92-live2d-library.png' });
+
+// 7) 移除“本次拖入”的文件夹：只移除列表项，当前（目录句柄里的）模型仍保留
+const transientRoot = s3.roots.find((r) => r.transient);
+await page.evaluate((id) => {
+  const row = document.querySelector(`#live2dRoots [data-root-id="${id}"]`);
+  row?.querySelector('[data-root-action="remove"]')?.click();
+}, transientRoot.id);
+await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.length === 1, { timeout: 15000 });
+await sleep(350);
+const s4 = await snap();
+assert.equal(s4.count, 2);
+assert.equal(s4.activeKey, mockShizuku.key, '移除其它文件夹不应中断当前模型');
+assert.equal(await page.evaluate(() => window.__demo.live2d.instance?.kind), 2);
+assert.ok((await page.evaluate(() => document.getElementById('live2dStatus').textContent)).includes('已移除文件夹'));
+
+// 8) IndexedDB 记住文件夹：写入一个可结构化克隆的假句柄，刷新后应恢复为“需要扫描的文件夹”
+//    （真实 FileSystemDirectoryHandle 无法在测试里构造；这里只验证 IDB 存取 / 恢复 / 0 模型空状态 / 移除）
+await page.evaluate(async () => {
+  const lib = await import('./src/live2d-library.js');
+  await lib.saveSavedRoots([{ id: 'persist-fake', name: 'Saved Folder', handle: { name: 'Saved Folder' } }]);
+});
+await openPage();
+await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.some((r) => r.name === 'Saved Folder'), { timeout: 20000 });
+const s5 = await snap();
+const savedRoot = s5.roots.find((r) => r.name === 'Saved Folder');
+assert.ok(savedRoot, '刷新后应恢复上次记住的文件夹');
+assert.equal(savedRoot.entryCount, 0);
+assert.equal(savedRoot.permission, 'granted');
+assert.equal(await page.evaluate(() => document.querySelector('#live2dRoots').textContent.replace(/\s+/g, ' ')).then((t) => t.includes('没有找到模型')), true);
+assert.ok((await page.evaluate(() => document.querySelector('#live2dModelList .l2d-empty')?.textContent || '')).includes('文件夹里没有找到模型'));
+assert.equal(await page.evaluate(() => window.__demo.live2d.loaded), false, '旧模型恢复不了时不应错误加载');
+// 移除后 IDB 也应清空
+await page.evaluate(() => {
+  const row = document.querySelector('#live2dRoots [data-root-id="persist-fake"]') || document.querySelector('#live2dRoots .l2d-root');
+  row?.querySelector('[data-root-action="remove"]')?.click();
+});
+await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.length === 0, { timeout: 15000 });
+await sleep(200);
+assert.ok((await page.evaluate(() => document.querySelector('.l2d-empty')?.textContent || '')).includes('还没有模型'));
+assert.deepEqual(await page.evaluate(async () => (await import('./src/live2d-library.js')).loadSavedRoots()), []);
+
+// 9) 上次加载的示例自动恢复；显式 ?live2d= 参数优先
+await page.evaluate(() => window.__demo.loadLive2DDemo('moc3'));
+await page.waitForFunction('window.__demo.live2d.loaded === true && window.__demo.live2d.instance?.kind === 4', { timeout: 60000 });
+assert.equal(await page.evaluate(() => localStorage.getItem('mocap.live2d.lastModel')), 'example:moc3');
+await openPage();
+await page.waitForFunction('window.__demo.live2d.loaded === true && window.__demo.live2d.instance?.kind === 4', { timeout: 60000 });
+await sleep(600);
+const restored = await page.evaluate(() => ({
+  kind: window.__demo.live2d.instance?.kind,
+  name: window.__demo.live2d.instance?.modelName,
+  active: window.__demo.live2d.activeKey,
+  demoActive: document.getElementById('live2dDemoMoc3').classList.contains('is-active'),
+  status: document.getElementById('live2dStatus').textContent,
+}));
+assert.equal(restored.kind, 4);
+assert.equal(restored.active, 'example:moc3');
+assert.equal(restored.demoActive, true);
+assert.ok(restored.status.includes('haru_greeter_t03'), restored.status);
+// 显式参数优先于上次模型
+await page.goto(BASE + '/?autostart=1&bridge=0&page=1&live2d=demo2', { waitUntil: 'domcontentloaded' });
+await page.waitForFunction('window.__ready === true');
+await page.waitForFunction('window.__demo.live2d.loaded === true && window.__demo.live2d.instance?.kind === 2', { timeout: 60000 });
+await sleep(400);
+const explicit = await page.evaluate(() => ({ kind: window.__demo.live2d.instance?.kind, active: window.__demo.live2d.activeKey, demoActive2: document.getElementById('live2dDemoMoc2').classList.contains('is-active') }));
+assert.equal(explicit.kind, 2);
+assert.equal(explicit.active, 'example:moc2');
+assert.equal(explicit.demoActive2, true);
+
+console.log(JSON.stringify({ e2e: { added: s1.count, switchedTo: 'shizuku', handleRootModels: myRoot.entryCount, afterRemove: s4.count, restored: restored.active, explicit: explicit.active } }));
+await browser.close();
+assert.deepEqual(errors, []);

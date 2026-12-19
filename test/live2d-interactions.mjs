@@ -89,6 +89,7 @@ console.log(JSON.stringify({ look: { right: lookR.focusX, left: lookL.focusX } }
 // ---------- 3) 点击命中：摸头 / 戳身体 ----------
 await sleep(250);
 await page.mouse.click(X(0.5), Y(0.15));
+await page.waitForFunction(() => window.__demo.live2d.instance?.auto.reactionCount >= 1, { timeout: 5000 });
 await sleep(520);
 const head = await page.evaluate(() => {
   const v = window.__demo.live2d.instance;
@@ -105,6 +106,7 @@ assert.match(head.status, /摸了摸头/);
 assert.equal(head.playing, true, '点击后应开始播放互动动作');
 await sleep(650);
 await page.mouse.click(X(0.5), Y(0.72));
+await page.waitForFunction(() => window.__demo.live2d.instance?.auto.reactionCount >= 2, { timeout: 5000 });
 await sleep(550);
 const body = await page.evaluate(() => {
   const v = window.__demo.live2d.instance;
@@ -121,7 +123,8 @@ console.log(JSON.stringify({ taps: { head: head.last.label + ':' + head.last.are
 // ---------- 4) 表情按钮：按情绪触发并保持（不被自动动作立刻覆盖） ----------
 const happy = geom.buttons.findIndex((b) => b.expr === 'f04');
 await page.evaluate((i) => document.querySelectorAll('#live2dExprs .btn')[i].click(), happy);
-await sleep(500);
+await page.waitForFunction(() => window.__demo.live2d.instance?.currentExpr === 'f04', { timeout: 8000 });
+await sleep(400);
 const expr = await page.evaluate(() => {
   const v = window.__demo.live2d.instance;
   const em = v.model.internalModel.motionManager.expressionManager;
@@ -146,7 +149,7 @@ await sleep(700);
 assert.equal(await page.evaluate(() => window.__demo.live2d.instance.currentExpr), 'f04', '手动表情应保持，不应被待机动作立刻重置');
 // 再点一次同一表情：取消固定，恢复自动随机表情
 await page.evaluate((i) => document.querySelectorAll('#live2dExprs .btn')[i].click(), happy);
-await sleep(350);
+await page.waitForFunction(() => window.__demo.live2d.instance?.currentExpr === '' && document.getElementById('live2dStatus').textContent.includes('自动'), { timeout: 5000 }).catch(() => {});
 const exprOff = await page.evaluate((i) => ({
   currentExpr: window.__demo.live2d.instance.currentExpr,
   active: document.querySelectorAll('#live2dExprs .btn')[i].classList.contains('is-active'),
@@ -157,11 +160,28 @@ assert.equal(exprOff.active, false);
 assert.match(exprOff.status, /自动/);
 console.log(JSON.stringify({ expression: expr }));
 
+// 并发竞态：自动随机表情和手动点击同一个表情同时发起加载时，手动点击必须成功（不能被 reserve 竞争吞掉）
+await page.evaluate(() => window.__demo.live2d.instance.resetExpression());
+const race = await page.evaluate(async () => {
+  const v = window.__demo.live2d.instance;
+  const autoP = v.setExpression('f04', 4, { auto: true });
+  const manualP = v.setExpression('f04', 4);
+  const [autoOk, manualOk] = await Promise.all([autoP, manualP]);
+  return { autoOk, manualOk, currentExpr: v.currentExpr };
+});
+assert.equal(race.manualOk, true, `并发时手动表情应成功：${JSON.stringify(race)}`);
+assert.equal(race.currentExpr, 'f04');
+console.log(JSON.stringify({ expressionRace: race }));
+
 // ---------- 5) 长按抚摸：动作 + 害羞 / 开心表情 ----------
 await page.mouse.move(X(0.5), Y(0.16));
 await page.mouse.down();
 await sleep(470);
 await page.mouse.up();
+await page.waitForFunction(() => {
+  const v = window.__demo.live2d.instance;
+  return v && v.auto.patCount >= 1 && v.auto.lastReaction && v.auto.lastReaction.kind === 'pat' && !!v.currentExpr;
+}, { timeout: 8000 }).catch(() => {});
 await sleep(650);
 const pat = await page.evaluate(() => {
   const v = window.__demo.live2d.instance;
@@ -196,15 +216,19 @@ const dragged = await page.evaluate(() => ({
 assert.ok(Math.abs(dragged.x - beforeXY.x - 80) <= 3, `拖动应移动模型 x：${JSON.stringify({ beforeXY, dragged })}`);
 assert.ok(Math.abs(dragged.y - beforeXY.y - 40) <= 3);
 assert.match(dragged.status, /已移动模型/);
-await page.mouse.click(X(0.18), Y(0.5));
+// 双击复位：点在模型右侧的空白stage区域（左侧被模型库卡片遮住，不能再点 X(.18)）
+const blankX = geom.canvas.x + geom.canvas.w * 0.68;
+const blankY = geom.canvas.y + geom.canvas.h * 0.5;
+await page.mouse.click(blankX, blankY);
 await sleep(90);
-await page.mouse.click(X(0.18), Y(0.5));
+await page.mouse.click(blankX, blankY);
 await sleep(450);
 const reset = await page.evaluate(() => ({
   x: window.__demo.live2d.instance.model.x, y: window.__demo.live2d.instance.model.y,
+  stage: { ...window.__demo.live2d.instance.stageSize },
   status: document.getElementById('live2dStatus').textContent,
 }));
-assert.ok(Math.abs(reset.x - beforeXY.x) <= 1 && Math.abs(reset.y - beforeXY.y) <= 1, `双击应复位模型：${JSON.stringify({ beforeXY, reset })}`);
+assert.ok(Math.abs(reset.x - reset.stage.w / 2) <= 1 && Math.abs(reset.y - reset.stage.h * 0.52) <= 1, `双击应复位到舞台中央：${JSON.stringify({ beforeXY, reset })}`);
 assert.match(reset.status, /已复位/);
 console.log(JSON.stringify({ drag: { dx: Math.round(dragged.x - beforeXY.x), dy: Math.round(dragged.y - beforeXY.y), reset: reset.status } }));
 
