@@ -9,7 +9,9 @@
 // - 目录句柄（File System Access API）存入 IndexedDB，下次打开可以恢复模型库；
 // - 不支持目录句柄 / 权限未授予时由调用方回退到 <input webkitdirectory> / 拖拽。
 
-export const MODEL_JSON_RE = /\.model3?\.json$/i;
+// 兼容常见命名：model.json / model3.json / *.model.json / *.model3.json
+// （很多 moc2 模型包直接叫 model.json，例如 data/model.moc + model.json 的结构）
+export const MODEL_JSON_RE = /(?:^|\/)(?:[^/]+\.)?model3?\.json$/i;
 export const SKIP_DIRS = new Set([
   'node_modules', '.git', '.svn', '.hg', '.certs', '.desktop-profile', '.chrome-mocap-profile',
   'vendor', 'dist', 'build', 'out', '__pycache__', '.venv', 'venv',
@@ -50,11 +52,19 @@ export function isModelJsonPath(p) {
 }
 
 export function modelKindFromPath(p) {
-  return /\.model3\.json$/i.test(String(p || '')) ? 4 : 2;
+  return /(?:^|\/)(?:[^/]+\.)?model3\.json$/i.test(String(p || '')) ? 4 : 2;
 }
 
 export function modelNameFromPath(p) {
-  return basename(p).replace(/\.model3?\.json$/i, '') || 'model';
+  const base = basename(p);
+  let name = base.replace(/(?:^|\.)?model3?\.json$/i, '').replace(/\.$/, '');
+  if (!name || /^(model|model3)$/i.test(name)) {
+    // model.json / model3.json 这种通用文件名：用父文件夹名作为显示名
+    const parts = String(p || '').split('/').filter(Boolean);
+    const parent = parts.length > 1 ? parts[parts.length - 2] : '';
+    if (parent && !/^(model|model3)$/i.test(parent)) name = parent;
+  }
+  return name || 'model';
 }
 
 // 把模型 JSON 里的相对引用解析成“相对所选根目录”的路径；越出根目录 / 绝对 URL 返回空串。
@@ -192,7 +202,12 @@ export async function scanFileList(files, opts = {}) {
     if (meta) entries.push(meta);
   }
   sortModelEntries(entries);
-  return { entries, errors, truncated, rootName: rootNameFromFiles(list), fileCount: map.size, modelCount: modelPaths.length };
+  const rootName = rootNameFromFiles(list);
+  // 直接选中模型自己的文件夹时，web 端相对路径可能只有 model.json：用文件夹名当显示名
+  for (const e of entries) {
+    if (!e.modelPath.includes('/') && /^(model|model3)$/i.test(e.name) && rootName && rootName !== '拖入的模型') e.name = rootName;
+  }
+  return { entries, errors, truncated, rootName, fileCount: map.size, modelCount: modelPaths.length };
 }
 
 async function listDirectory(dirHandle) {
@@ -253,7 +268,10 @@ export async function scanDirectoryHandle(rootHandle, opts = {}) {
         const file = await handle.getFile();
         const parsed = JSON.parse(await file.text());
         if (!parsed || typeof parsed !== 'object') throw new Error('模型 JSON 不是对象');
-        entries.push({ modelPath: p, ...modelMetaFromJson(p, parsed) });
+        const meta = { modelPath: p, ...modelMetaFromJson(p, parsed) };
+        // 直接选模型自己的文件夹（根目录就是 model.json）：用文件夹名作为显示名
+        if (!p.includes('/') && /^(model|model3)$/i.test(meta.name) && rootHandle && rootHandle.name) meta.name = rootHandle.name;
+        entries.push(meta);
       } catch (err) {
         errors.push({ path: p, error: String((err && err.message) || err) });
       }

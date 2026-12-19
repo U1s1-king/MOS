@@ -5,7 +5,10 @@ import os from 'node:os';
 import puppeteer from 'puppeteer-core';
 import {
   collectModelFilePaths,
+  isModelJsonPath,
   loadSavedRoots,
+  modelKindFromPath,
+  modelNameFromPath,
   normalizeRelPath,
   readModelFilesFromHandle,
   resolveModelRef,
@@ -14,6 +17,7 @@ import {
   scanDirectoryHandle,
   scanFileList,
 } from '../src/live2d-library.js';
+import { buildModelFromFiles, buildQuickReactions, friendlyMotionLabel, pickReaction } from '../src/live2d.js';
 
 // Live2D 模型库回归：
 // A. 纯 Node 单元：文件夹递归扫描（moc3 + moc2 混在一个总文件夹）、跳过隐藏/依赖目录、
@@ -97,6 +101,20 @@ assert.equal(resolveModelRef('models/haru/haru.model3.json', '../../../escape.pn
 assert.equal(resolveModelRef('models/haru/haru.model3.json', 'https://example.com/a.png'), '');
 assert.equal(resolveModelRef('models/haru/haru.model3.json', 'sounds/a.mp3?x=1'), 'models/haru/sounds/a.mp3');
 
+// 模型 JSON 命名兼容：model.json / model3.json / *.model.json / *.model3.json
+assert.equal(isModelJsonPath('model.json'), true, '裸 model.json 必须被识别（很多 moc2 模型包这样命名）');
+assert.equal(isModelJsonPath('model3.json'), true);
+assert.equal(isModelJsonPath('foo.model.json'), true);
+assert.equal(isModelJsonPath('foo.model3.json'), true);
+assert.equal(isModelJsonPath('foo/mymodel.json'), false, '普通 xxxmodel.json 不是模型 JSON');
+assert.equal(isModelJsonPath('foo/model.json.bak'), false);
+assert.equal(modelKindFromPath('pack/01/model.json'), 2);
+assert.equal(modelKindFromPath('pack/01/model3.json'), 4);
+assert.equal(modelNameFromPath('haru/haru_greeter_t03.model3.json'), 'haru_greeter_t03');
+assert.equal(modelNameFromPath('shizuku/shizuku.model.json'), 'shizuku');
+assert.equal(modelNameFromPath('Bang/01/model.json'), '01', '通用 model.json 用父文件夹名显示');
+assert.equal(modelNameFromPath('Bang/foo/model3.json'), 'foo');
+
 const mockRoot = makeMockRoot(ASSETS);
 const scan = await scanDirectoryHandle(mockRoot);
 assert.equal(scan.rootName, 'examples');
@@ -113,6 +131,81 @@ assert.equal(shizukuMeta.name, 'shizuku');
 assert.equal(shizukuMeta.motionCount, 6);
 assert.equal(shizukuMeta.expressionCount, 4);
 assert.equal(scan.errors.length, 0);
+
+// 裸 model.json + data/ 子目录的经典 moc2 包结构（很多下载的模型是 model.json 而不是 *.model.json）
+const bareModelJson = JSON.stringify({
+  model: 'data/model.moc', textures: ['data/textures/texture_00.png'],
+  motions: { idle01: [{ file: 'data/motions/idle01.mtn' }], smile01: [{ file: 'data/motions/smile01.mtn' }] },
+  expressions: [{ name: 'default', file: 'data/expressions/default.exp.json' }],
+  physics: 'data/physics.json',
+});
+const bareHandle = {
+  kind: 'directory', name: '01',
+  async *entries() {
+    yield ['model.json', { kind: 'file', name: 'model.json', async getFile() { return new File([bareModelJson], 'model.json'); } }];
+    yield ['data', {
+      kind: 'directory', name: 'data',
+      async *entries() {
+        const files = [
+          ['model.moc', 'MOC'], ['physics.json', '{}'],
+          ['textures/texture_00.png', 'PNG'], ['motions/idle01.mtn', 'MTN'], ['motions/smile01.mtn', 'MTN'],
+          ['expressions/default.exp.json', '{}'],
+        ];
+        for (const [rel, text] of files) yield [rel, { kind: 'file', name: rel, async getFile() { return new File([text], rel.split('/').pop()); } }];
+      },
+    }];
+  },
+  async getDirectoryHandle(n) { if (n !== 'data') throw new Error('NotFound'); return {
+    kind: 'directory', name: 'data',
+    async *entries() {
+      const files = [
+        ['model.moc', 'MOC'], ['physics.json', '{}'],
+        ['textures/texture_00.png', 'PNG'], ['motions/idle01.mtn', 'MTN'], ['motions/smile01.mtn', 'MTN'],
+        ['expressions/default.exp.json', '{}'],
+      ];
+      for (const [rel, text] of files) yield [rel.split('/').pop(), { kind: 'file', name: rel.split('/').pop(), async getFile() { return new File([text], rel.split('/').pop()); } }];
+    },
+    async getDirectoryHandle(sub) {
+      if (sub === 'textures' || sub === 'motions' || sub === 'expressions') return {
+        kind: 'directory', name: sub,
+        async *entries() {
+          const names = sub === 'textures' ? ['texture_00.png'] : sub === 'motions' ? ['idle01.mtn', 'smile01.mtn'] : ['default.exp.json'];
+          for (const nm of names) yield [nm, { kind: 'file', name: nm, async getFile() { return new File([nm], nm); } }];
+        },
+        async getFileHandle(nm) {
+          const ok = sub === 'textures' ? nm === 'texture_00.png' : sub === 'motions' ? ['idle01.mtn', 'smile01.mtn'].includes(nm) : nm === 'default.exp.json';
+          if (!ok) throw new Error('NotFound');
+          return { kind: 'file', name: nm, async getFile() { return new File([nm], nm); } };
+        },
+      };
+      throw new Error('NotFound');
+    },
+    async getFileHandle(nm) {
+      const files = ['model.moc', 'physics.json'];
+      if (!files.includes(nm)) throw new Error('NotFound');
+      return { kind: 'file', name: nm, async getFile() { return new File([nm], nm); } };
+    },
+  }; },
+  async getFileHandle(n) {
+    if (n !== 'model.json') throw new Error('NotFound');
+    return { kind: 'file', name: 'model.json', async getFile() { return new File([bareModelJson], 'model.json'); } };
+  },
+  async isSameEntry() { return false; },
+  async queryPermission() { return 'granted'; },
+  async requestPermission() { return 'granted'; },
+};
+const bareScan = await scanDirectoryHandle(bareHandle);
+assert.equal(bareScan.entries.length, 1, '裸 model.json 应被扫描到');
+assert.equal(bareScan.entries[0].modelPath, 'model.json');
+assert.equal(bareScan.entries[0].kind, 2);
+assert.equal(bareScan.entries[0].name, '01', 'model.json 用文件夹名');
+assert.equal(bareScan.entries[0].motionCount, 2);
+assert.equal(bareScan.entries[0].expressionCount, 1);
+const bareRefs = collectModelFilePaths('model.json', JSON.parse(bareModelJson));
+assert.deepEqual(bareRefs, ['model.json', 'data/model.moc', 'data/physics.json', 'data/textures/texture_00.png', 'data/expressions/default.exp.json', 'data/motions/idle01.mtn', 'data/motions/smile01.mtn']);
+const bareRead = await readModelFilesFromHandle(bareHandle, bareScan.entries[0]);
+assert.equal(bareRead.missing.length, 0);
+assert.deepEqual(bareRead.files.map((f) => f.webkitRelativePath), ['model.json', 'data/model.moc', 'data/physics.json', 'data/textures/texture_00.png', 'data/expressions/default.exp.json', 'data/motions/idle01.mtn', 'data/motions/smile01.mtn']);
 
 // 嵌套 + 跳过隐藏目录 / node_modules / dist；坏 JSON 记入 errors 但不拖垮其它模型
 const wrapped = {
@@ -168,14 +261,68 @@ assert.equal(shizukuRead.files[0].webkitRelativePath, 'shizuku/shizuku.model.jso
 const fakeFiles = [
   Object.assign(new File([JSON.stringify({ FileReferences: { Moc: 'a.moc3', Textures: [], Motions: { Idle: [{ File: 'i.motion3.json' }] } } })], 'a.model3.json'), { relPath: 'pack/a/a.model3.json' }),
   Object.assign(new File([JSON.stringify({ FileReferences: { model: 'b.moc', Textures: [] } })], 'b.model.json'), { relPath: 'pack/b/b.model.json' }),
+  Object.assign(new File([JSON.stringify({ model: 'data/model.moc', textures: [], motions: { Idle: [{ file: 'data/i.mtn' }] } })], 'model.json'), { relPath: 'pack/solo/model.json' }),
   Object.assign(new File(['{}'], 'i.motion3.json'), { relPath: 'pack/a/i.motion3.json' }),
   Object.assign(new File(['{bad'], 'broken.model3.json'), { relPath: 'pack/c/broken.model3.json' }),
 ];
 const fileScan = await scanFileList(fakeFiles);
 assert.equal(fileScan.rootName, 'pack');
-assert.deepEqual(fileScan.entries.map((e) => e.modelPath), ['pack/a/a.model3.json', 'pack/b/b.model.json']);
+assert.deepEqual(fileScan.entries.map((e) => e.modelPath), ['pack/a/a.model3.json', 'pack/b/b.model.json', 'pack/solo/model.json']);
+assert.equal(fileScan.entries[2].name, 'solo');
 assert.equal(fileScan.errors.length, 1);
 assert.equal(rootNameFromFiles(fakeFiles), 'pack');
+
+// 中文 / 空格目录：pixi 的文件夹 FileLoader 对非 ASCII 路径校验有 bug，buildModelFromFiles
+// 必须把交给库的路径安全化并同步改写模型 JSON 引用（否则选了含中文的上级目录会报 doesn't exist）
+const cjkDir = '中文目录/01';
+const cjkModel = JSON.stringify({
+  model: 'data/model.moc', textures: ['data/textures/texture_00.png'],
+  motions: { idle01: [{ file: 'data/motions/idle01.mtn' }], smile01: [{ file: 'data/motions/smile01.mtn' }] },
+  expressions: [{ name: 'default', file: 'data/expressions/default.exp.json' }],
+  physics: 'data/physics.json',
+});
+const cjkFiles = [
+  Object.assign(new File([cjkModel], 'model.json'), { relPath: cjkDir + '/model.json' }),
+  Object.assign(new File(['MOC'], 'model.moc'), { relPath: cjkDir + '/data/model.moc' }),
+  Object.assign(new File(['PNG'], 'texture_00.png'), { relPath: cjkDir + '/data/textures/texture_00.png' }),
+  Object.assign(new File(['MTN'], 'idle01.mtn'), { relPath: cjkDir + '/data/motions/idle01.mtn' }),
+  Object.assign(new File(['MTN'], 'smile01.mtn'), { relPath: cjkDir + '/data/motions/smile01.mtn' }),
+  Object.assign(new File(['{}'], 'default.exp.json'), { relPath: cjkDir + '/data/expressions/default.exp.json' }),
+  Object.assign(new File(['{}'], 'physics.json'), { relPath: cjkDir + '/data/physics.json' }),
+];
+const builtCjk = await buildModelFromFiles(cjkFiles, { modelPath: cjkDir + '/model.json' });
+assert.equal(builtCjk.kind, 2);
+assert.equal(builtCjk.name, '01');
+assert.ok(builtCjk.files.every((f) => /^[\x20-\x7E]+$/.test(f.webkitRelativePath)), `交给 pixi 的路径应全为 ASCII：${JSON.stringify(builtCjk.files.map((f) => f.webkitRelativePath))}`);
+assert.ok(builtCjk.files[0].name.endsWith('model.json'));
+assert.ok(builtCjk.files[0].webkitRelativePath.endsWith('/01/model.json'));
+const cjkJson = JSON.parse(await builtCjk.files[0].text());
+assert.equal(cjkJson.model, 'data/model.moc');
+assert.equal(cjkJson.physics, 'data/physics.json');
+assert.deepEqual(cjkJson.textures, ['data/textures/texture_00.png']);
+assert.equal(cjkJson.motions.idle01[0].file, 'data/motions/idle01.mtn');
+assert.equal(cjkJson.expressions[0].file, 'data/expressions/default.exp.json');
+assert.equal(new Set(builtCjk.files.map((f) => f.webkitRelativePath)).size, builtCjk.files.length);
+
+// 纯 ASCII 路径不重排（保持旧行为，Haru / Shizuku 等测试路径不变）
+const asciiFiles = [
+  Object.assign(new File([JSON.stringify({ model: 'data/model.moc', textures: [] })], 'model.json'), { relPath: 'pack/01/model.json' }),
+  Object.assign(new File(['MOC'], 'model.moc'), { relPath: 'pack/01/data/model.moc' }),
+];
+const builtAscii = await buildModelFromFiles(asciiFiles, { modelPath: 'pack/01/model.json' });
+assert.equal(builtAscii.files[0].webkitRelativePath, 'pack/01/model.json');
+assert.ok(builtAscii.files.some((f) => f.webkitRelativePath === 'pack/01/data/model.moc'));
+
+// 没有 hit_areas / tap 类动作的模型（很多 moc2 包）：点击按位置兜底到开心 / 挥手等动作；快捷按钮给前 5 个 + 待机
+const bareGroups = ['angry01', 'bye01', 'cry01', 'idle01', 'kime01', 'm_awate', 'smile01'];
+assert.deepEqual(buildQuickReactions(bareGroups).map((q) => q.label), ['生气', '挥手', '哭泣', '摆姿势', '慌张', '待机']);
+assert.equal(friendlyMotionLabel('m_surprised'), '惊讶');
+assert.equal(friendlyMotionLabel('shame01'), '害羞');
+assert.equal(friendlyMotionLabel('serious01'), '认真');
+assert.equal(pickReaction(['Head'], bareGroups).group, 'smile01', '无 tap 动作时点头部用开心类动作兜底');
+assert.equal(pickReaction(['Body'], bareGroups).group, 'bye01', '无 tap 动作时点身体用挥手 / 开心类动作兜底');
+assert.equal(pickReaction([], ['angry01', 'idle01']).group, 'angry01', '没有命中区域时用第一个非待机动作兜底');
+assert.equal(pickReaction(['head'], ['flick_head', 'smile01']).group, 'flick_head', '有摸头动作时仍优先摸头');
 
 // Node 下没有 IndexedDB 时应安全降级，不抛错
 assert.deepEqual(await loadSavedRoots(), []);
@@ -449,6 +596,85 @@ await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.le
 await sleep(200);
 assert.ok((await page.evaluate(() => document.querySelector('.l2d-empty')?.textContent || '')).includes('还没有模型'));
 assert.deepEqual(await page.evaluate(async () => (await import('./src/live2d-library.js')).loadSavedRoots()), []);
+
+// 8.5) 中文总文件夹 + 裸 model.json 的 moc2 包（用 Shizuku 改名为 model.json 模拟，不引入私有模型）
+// 同时覆盖两种之前的坑：model.json 识别、pixi FileLoader 对中文路径的校验失败。
+const shizukuRel = listFiles(SHIZUKU_DIR);
+const cjkPack = shizukuRel.map((rel) => ({
+  url: '/test/assets/live2d/shizuku/' + rel.split('/').map(encodeURIComponent).join('/'),
+  rel: rel === 'shizuku.model.json' ? '中文/01/model.json' : '中文/01/' + rel,
+}));
+await page.evaluate(async (list) => {
+  const flat = [];
+  for (const { rel, url } of list) {
+    const blob = await (await fetch(url)).blob();
+    flat.push({ rel, file: new File([blob], rel.split('/').pop(), { type: blob.type || 'application/octet-stream' }) });
+  }
+  const tree = {};
+  for (const { rel, file } of flat) {
+    const parts = rel.split('/');
+    let n = tree;
+    for (let i = 0; i < parts.length - 1; i++) { n[parts[i]] = n[parts[i]] || {}; n = n[parts[i]]; }
+    n[parts[parts.length - 1]] = { __file: file };
+  }
+  function mk(node, name) {
+    const h = {
+      kind: 'directory', name,
+      async *entries() {
+        for (const k of Object.keys(node)) {
+          const v = node[k];
+          if (v && v.__file) yield [k, { kind: 'file', name: k, async getFile() { return v.__file; } }];
+          else yield [k, mk(v, k)];
+        }
+      },
+      async getDirectoryHandle(n) { const v = node[n]; if (!v || v.__file) throw new DOMException('NotFound', 'NotFoundError'); return mk(v, n); },
+      async getFileHandle(n) { const v = node[n]; if (!v || !v.__file) throw new DOMException('NotFound', 'NotFoundError'); return { kind: 'file', name: n, async getFile() { return v.__file; } }; },
+      async isSameEntry(other) { return other === h; },
+      async queryPermission() { return 'granted'; },
+      async requestPermission() { return 'granted'; },
+    };
+    return h;
+  }
+  window.showDirectoryPicker = async () => mk(tree, '测试库');
+}, cjkPack);
+await page.click('#live2dPick');
+await page.waitForFunction(() => {
+  const s = window.__demo.live2dLibrary.snapshot();
+  const root = s.roots.find((r) => r.name === '测试库');
+  return root && root.entryCount === 1 && s.activeKey.startsWith(root.id + ':') && window.__demo.live2d.instance?.kind === 2 && !!window.__demo.live2d.instance?.model;
+}, { timeout: 60000 });
+await sleep(700);
+const bare = await page.evaluate(() => ({
+  status: document.getElementById('live2dStatus').textContent,
+  model: window.__demo.live2d.instance?.modelName,
+  kind: window.__demo.live2d.instance?.kind,
+  snap: window.__demo.live2dLibrary.snapshot(),
+  exprs: document.querySelectorAll('#live2dExprs .btn').length,
+  quick: document.querySelectorAll('#live2dQuick .btn').length,
+  cards: Array.from(document.querySelectorAll('#live2dModelList .l2d-model')).map((e) => ({ name: e.querySelector('.l2d-model-name')?.textContent || '', path: e.querySelector('.l2d-model-path')?.textContent || '', active: e.classList.contains('is-active') })),
+}));
+const bareRoot = bare.snap.roots.find((r) => r.name === '测试库');
+const bareModel = bare.snap.models.find((m) => m.rootId === bareRoot.id);
+assert.ok(bareRoot && bareRoot.entryCount === 1, '中文总文件夹里应扫描到裸 model.json');
+assert.equal(bareModel.modelPath, '中文/01/model.json');
+assert.equal(bareModel.name, '01', '裸 model.json 用文件夹名 01 显示');
+assert.equal(bareModel.kind, 2);
+assert.equal(bareModel.motionCount, 6);
+assert.equal(bareModel.expressionCount, 4);
+assert.equal(bareModel.error, '');
+assert.equal(bare.model, '01');
+assert.equal(bare.kind, 2);
+assert.ok(bare.status.includes('已加载 01'), `中文路径 + 裸 model.json 应成功加载：${bare.status}`);
+assert.equal(bare.exprs, 4);
+assert.equal(bare.quick, 5);
+assert.deepEqual(bare.cards.map((c) => c.name), ['01']);
+assert.ok(bare.cards[0].path.includes('中文/01/model.json'));
+await page.evaluate((id) => {
+  const row = document.querySelector(`#live2dRoots [data-root-id="${id}"]`);
+  row?.querySelector('[data-root-action="remove"]')?.click();
+}, bareRoot.id);
+await page.waitForFunction(() => window.__demo.live2dLibrary.snapshot().roots.length === 0, { timeout: 15000 });
+await sleep(200);
 
 // 9) 上次加载的示例自动恢复；显式 ?live2d= 参数优先
 await page.evaluate(() => window.__demo.loadLive2DDemo('moc3'));

@@ -319,22 +319,43 @@ assert.ok(geo2.hints.some((h) => h.label === '认真'));
 assert.deepEqual(geo2.quick.map((q) => q.label), ['戳一戳', '捏脸', '摇头', '摸头', '待机']);
 assert.ok(geo2.hitAreas.includes('head') && geo2.hitAreas.includes('mouth') && geo2.hitAreas.includes('body'));
 
+const rc0 = await page.evaluate(() => window.__demo.live2d.instance.auto.reactionCount);
 await page.mouse.click(X2(0.5), Y2(0.08)); // 头顶
-await sleep(500);
+await page.waitForFunction((n) => window.__demo.live2d.instance.auto.reactionCount > n, { timeout: 5000 }, rc0).catch(() => {});
+await sleep(350);
 const mHead = await page.evaluate(() => ({ ...window.__demo.live2d.instance.auto.lastReaction }));
 assert.equal(mHead.area, 'head');
 assert.equal(mHead.group, 'flick_head');
 assert.equal(mHead.label, '摸了摸头');
 await sleep(600);
-await page.mouse.click(X2(0.5), Y2(0.42)); // 嘴 / 脸
-await sleep(550);
+// 待机 / 摸头动作会让头部和嘴的 drawable 轻微移动；按当前命中区域找“嘴”点再点，避免固定 42% 在低帧率下落到 head
+const mouthPt = await page.evaluate(() => {
+  const v = window.__demo.live2d.instance;
+  const r = document.getElementById('live2dCanvas').getBoundingClientRect();
+  const bd = v.model.getBounds();
+  for (let fy = 0.34; fy <= 0.54; fy += 0.01) {
+    for (let fx = 0.44; fx <= 0.56; fx += 0.01) {
+      const x = bd.x + bd.width * fx;
+      const y = bd.y + bd.height * fy;
+      const hit = v.model.hitTest(x, y) || [];
+      if (hit.some((h) => /mouth/i.test(String(h)))) return { x: r.left + x, y: r.top + y };
+    }
+  }
+  return { x: r.left + bd.x + bd.width * 0.5, y: r.top + bd.y + bd.height * 0.42 };
+});
+const rc1 = await page.evaluate(() => window.__demo.live2d.instance.auto.reactionCount);
+await page.mouse.click(mouthPt.x, mouthPt.y); // 嘴 / 脸
+await page.waitForFunction((n) => window.__demo.live2d.instance.auto.reactionCount > n, { timeout: 5000 }, rc1).catch(() => {});
+await sleep(350);
 const mMouth = await page.evaluate(() => ({ ...window.__demo.live2d.instance.auto.lastReaction }));
 assert.equal(mMouth.area, 'mouth');
 assert.equal(mMouth.group, 'pinch_in');
 assert.equal(mMouth.label, '戳了戳脸');
 await sleep(600);
+const rc2 = await page.evaluate(() => window.__demo.live2d.instance.auto.reactionCount);
 await page.mouse.click(X2(0.5), Y2(0.82)); // 身体
-await sleep(550);
+await page.waitForFunction((n) => window.__demo.live2d.instance.auto.reactionCount > n, { timeout: 5000 }, rc2).catch(() => {});
+await sleep(350);
 const mBody = await page.evaluate(() => ({ ...window.__demo.live2d.instance.auto.lastReaction }));
 assert.equal(mBody.area, 'body');
 assert.equal(mBody.group, 'tap_body');

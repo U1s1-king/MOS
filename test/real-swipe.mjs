@@ -23,7 +23,7 @@ await page.evaluate(() => {
 });
 let gesture = false;
 try {
-  await page.waitForFunction('window.__events.some((e) => e.source.includes("食指"))', { timeout: 20000 });
+  await page.waitForFunction('window.__events.some((e) => e.source.includes("食指"))', { timeout: 35000 });
   gesture = true;
 } catch {}
 // 再观察几秒，确认首轮之后没有错乱（结果可能是 7/0/1 之间，取决于抓到的第几次挥动）

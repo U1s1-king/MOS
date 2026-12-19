@@ -119,7 +119,7 @@
       <div class="live2d-wrap" id="live2dWrap">
         <canvas id="live2dCanvas"></canvas>
         <div class="avatar-badge">Live2D · moc2 / moc3</div>
-        <div class="live2d-drop" id="live2dDrop">把模型文件夹 / 多个模型拖到这里<br /><small>会自动扫描里面的所有 .model3.json（moc3）与 .model.json（moc2）</small></div>
+        <div class="live2d-drop" id="live2dDrop">把模型文件夹 / 多个模型拖到这里<br /><small>会自动扫描里面的所有 model3.json / model.json（含 *.model3.json / *.model.json）</small></div>
       </div>
       <div class="live2d-copy">
         <div class="eyebrow">LIVE2D STUDIO</div>
@@ -136,7 +136,7 @@
             <button class="btn ghost small" id="live2dDemoMoc3" type="button">示例 moc3</button>
             <button class="btn ghost small" id="live2dDemoMoc2" type="button">示例 moc2</button>
           </div>
-          <p class="live2d-lib-hint" id="live2dLibHint">选一个总文件夹即可：里面嵌套的所有 .model3.json / .model.json 都会列出来；也可以把文件夹 / 多个模型拖进来。</p>
+          <p class="live2d-lib-hint" id="live2dLibHint">选一个总文件夹即可：里面嵌套的所有 model3.json / model.json（含 *.model3.json / *.model.json）都会列出来；也可以把文件夹 / 多个模型拖进来。</p>
           <div class="live2d-roots hidden" id="live2dRoots"></div>
           <input class="live2d-search" id="live2dSearch" type="search" placeholder="搜索模型名 / 文件夹 / 路径" autocomplete="off" hidden />
           <div class="live2d-models" id="live2dModelList" role="listbox" aria-label="已扫描的模型"></div>
@@ -157,7 +157,7 @@
         <details class="live2d-help">
           <summary>模型怎么放 / 加载说明</summary>
           <ul>
-            <li>支持 moc3（<code>.model3.json</code>）与 moc2（<code>.model.json</code>）；模型可以放在总文件夹的任意子文件夹里。</li>
+            <li>支持 moc3（<code>model3.json</code> / <code>*.model3.json</code>）与 moc2（<code>model.json</code> / <code>*.model.json</code>）；模型可以放在总文件夹的任意子文件夹里。</li>
             <li>选“总文件夹”后会列出里面所有模型，点列表即可切换，不用重新选文件夹。</li>
             <li>也支持拖入模型文件夹 / 多个模型；不支持记住文件夹的浏览器会回退为普通选择（重启后需重选）。</li>
             <li>刷新后若提示“需要重新授权”，点文件夹上的“重新连接”即可；文件只在本机读取。</li>

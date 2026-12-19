@@ -18,7 +18,7 @@ MOS 公开仓库**只包含 Live2D 集成代码**（例如 `src/live2d.js` 与�
 | `vendor/live2d2.js` | 本机构建的 Cubism 2 前端打包（pixi.js + pixi-live2d-display） | 按第 3 节在本机构建 | 否（已忽略） |
 | `test/assets/live2d/haru/haru_greeter_t03.model3.json` 及同目录资源 | “示例 moc3”按钮 | Live2D 官方示例（Haru） | 否（已忽略） |
 | `test/assets/live2d/shizuku/shizuku.model.json` 及同目录资源 | “示例 moc2”按钮 | Live2D 官方示例（Shizuku） | 否（已忽略） |
-| 你自己的模型文件夹（含 `.model3.json` 或 `.model.json`） | 驱动自己的模型 | 你自备 | 否（不要提交） |
+| 你自己的模型文件夹（含 `model3.json` / `model.json` / `*.model3.json` / `*.model.json`） | 驱动自己的模型 | 你自备 | 否（不要提交） |
 
 仓库里没有这些文件时，应用仍可正常打开控制台与粒子库；Live2D 页会在加载模型时报错。
 示例按钮与 `?model=` 都会因为缺少文件而失败，这是预期行为。
@@ -193,7 +193,7 @@ Live2D 条款前再分发。
 1. 在 Live2D 页点 **“选择文件夹（扫描全部模型）”**，选择一个包含模型的**总文件夹**
    （例如 `D:\Live2D\`，里面可以有 `haru/`、`shizuku/`、`my-model/` 等多个模型子文件夹，
    也可以嵌套多层）。
-2. 应用会递归找出这个文件夹里所有 `.model3.json`（moc3）与 `.model.json`（moc2），
+2. 应用会递归找出这个文件夹里所有模型 JSON：moc3（`model3.json` / `*.model3.json`）与 moc2（`model.json` / `*.model.json`），
    在“模型库”列表中显示：`moc3 / moc2` 徽标、模型名、相对路径、动作组 / 表情数量。
    默认自动加载第一个模型；点列表里的其它模型即可切换，**不需要重新选文件夹**。
 3. 每个文件夹单独显示一行（`N 个模型`），支持：
@@ -214,11 +214,18 @@ Live2D 条款前再分发。
 ├─ shizuku/         ← 官方 moc2 示例
 │  ├─ shizuku.model.json
 │  └─ ...
-└─ 我的角色/
-   ├─ 角色.model3.json
-   ├─ 角色.moc3
-   ├─ 角色.2048/texture_00.png
-   └─ ...
+├─ 我的角色/
+│  ├─ 角色.model3.json
+│  ├─ 角色.moc3
+│  ├─ 角色.2048/texture_00.png
+│  └─ ...
+└─ 某 moc2 包/       ← 很多下载的 moc2 模型是裸 model.json
+   ├─ model.json
+   └─ data/
+      ├─ model.moc
+      ├─ textures/texture_00.png
+      ├─ motions/*.mtn
+      └─ expressions/*.exp.json
 ```
 
 也可以只选某个模型自己的文件夹（例如直接选 `haru/`）；但如果模型 JSON 引用了**上级目录**的共享资源
@@ -235,6 +242,8 @@ Live2D 条款前再分发。
   `.certs`、隐藏目录等；损坏的 JSON 会跳过并提示，不会影响同一文件夹里的其它模型。
 - 一个模型引用到所选根目录之外的文件会被跳过（通常只有跨目录音效）；如果缺的是 moc / 贴图 /
   动作等必需文件，卡片会标“加载失败”，状态栏会列出缺失原因，并提示改选上级总文件夹。
+- **裸 `model.json` / `model3.json`** 是支持的（例如 `.../01/model.json` + `data/model.moc`）；显示名会用父文件夹名（如 `01`）。
+- **中文 / 空格目录**也支持：交给我们本地构建的 pixi-live2d-display 之前，会把模型实际引用到的非 ASCII 路径段重映射成 ASCII 安全名，并同步改写模型 JSON 的相对引用（pixi 的文件夹 FileLoader 用 `encodeURI(webkitRelativePath)` 校验、`resolveURL` 却不编码，中文路径会被误判为文件不存在）。因此选 `中文目录/01`、`中文目录` 或更上级的中文总文件夹都能加载；模型内部文件仍从原目录读取。
 - 文件夹只在浏览器本地读取，不会上传；模型文件不会写入 IndexedDB（IndexedDB 只保存目录句柄 /
   上次选择），刷新后仍从本地磁盘读取。
 - 也可以把模型放在站点目录下并通过 `?model=<相对或绝对 URL>` 加载，或使用示例按钮。
@@ -306,7 +315,8 @@ Live2D 条款前再分发。
 - `test/live2d-library.mjs` 使用 Haru / Shizuku 示例模型（不需要摄像头 / y4m）：纯 Node 单元验证递归扫描、
   跳过隐藏 / 依赖目录、坏 JSON 容错、按引用收集文件（含跨目录音效）、目录句柄读取；浏览器 E2E 验证
   一个总文件夹列出全部模型、切换 / 搜索 / 移除、模拟 `showDirectoryPicker` 走目录句柄加载、重复选同
-  文件夹去重、IndexedDB 文件夹恢复与空文件夹状态、示例自动恢复和 `?live2d=` 显式参数优先。
+  文件夹去重、IndexedDB 文件夹恢复与空文件夹状态、示例自动恢复和 `?live2d=` 显式参数优先；另用
+  Shizuku 改名为 `model.json` 放在中文目录下模拟“中文总文件夹 + 裸 model.json”的 moc2 包，验证路径重映射。
 - 公开仓库同时不提供 `test/assets/*.y4m` 测试视频；请在本地按测试文件说明准备，或跳过依赖
   本地素材的用例。测试脚本已改用 `path.resolve('test/assets/...')` 与 `CHROME_PATH` 环境变量，
   不再硬编码本机路径；Chrome/Edge 仍需要本机安装。
@@ -340,7 +350,9 @@ Live2D 条款前再分发。
   微张嘴 / 认真 / 闭眼 / 平静”标签；未知模型自动退化为“表情 N”，不影响原始表情文件。
 - **命中区域**：使用模型自带 `HitAreas` / `hit_areas`；Haru 的 Head 网格只覆盖头顶，因此把模型高度 34%
   以上的点击也按“摸头”处理；Shizuku 的 `head+mouth` 重叠区优先“戳脸”（pinch_in）。没有命中区域的
-  模型点击会退化为通用互动动作（有 Tap / flick / shake / pinch 组时），否则只显示爱心与提示。
+  模型点击会按位置推断 `Head`（高度 34% 以上）/ `Body`，优先用 Tap / flick / shake / pinch，其次用
+  开心 / 挥手 / 惊讶等自带动作兜底；仍没有可用动作时只显示爱心与提示。快捷按钮列前 5 个非待机动作 +
+  待机，动作下拉列出全部动作组，所以 60+ 动作组的模型也能从按钮 / 下拉触达。
 - **声音**：`model.motion(group)` 若配置了 Sound，会由 pixi-live2d-display 的 SoundManager 播放；
   无音频设备 / 自动播放被拦截时静默失败，不影响动作与页面；测试使用 `--autoplay-policy=no-user-gesture-required`。
 - **开关**：`待机表演` 默认开（`mocap.live2dAuto`）；关闭后不自动播动作 / 随机表情 / 看向，但手动按钮、

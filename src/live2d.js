@@ -2,6 +2,7 @@
 // 模型文件夹只在本机浏览器读取：把 model JSON 中的相对路径替换成 Blob URL 后交给 pixi-live2d-display
 // 只打包 Kalidokit（MIT），不再引入 three / three-vrm 等 VRM 依赖
 import { Kalidokit } from '../vendor/kalidokit.js';
+import { collectModelFilePaths, isModelJsonPath, modelKindFromPath, modelNameFromPath, resolveModelRef } from './live2d-library.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ASSET_RE = /\.(moc3?|png|jpe?g|webp|json|mp3|wav|ogg|motion3\.json|exp3\.json|physics3\.json|pose3\.json|cdi3\.json)$/i;
@@ -581,9 +582,17 @@ export function friendlyMotionLabel(group) {
   if (/tap.*body|tapbody|body.*tap/.test(g)) return '戳一戳';
   if (/tap|touch|poke/.test(g)) return '互动';
   if (/happy|joy|smile/.test(g)) return '开心';
+  if (/bye|wave|greet/.test(g)) return '挥手';
+  if (/kime|pose/.test(g)) return '摆姿势';
+  if (/awate|panic|fluster/.test(g)) return '慌张';
+  if (/shame|shy/.test(g)) return '害羞';
+  if (/serious/.test(g)) return '认真';
   if (/angry/.test(g)) return '生气';
-  if (/sad|cry/.test(g)) return '难过';
+  if (/cry/.test(g)) return '哭泣';
+  if (/sad/.test(g)) return '难过';
   if (/surprise/.test(g)) return '惊讶';
+  if (/talk/.test(g)) return '说话';
+  if (/pui/.test(g)) return '鼓脸';
   return String(group || '动作');
 }
 
@@ -622,17 +631,26 @@ export function pickReaction(hitAreas, motionGroups) {
   if (anyHit([/mouth/, /口/, /嘴/, /kiss/])) {
     const group = find([/pinch/i, /tap/i, /shake/i, /flick/i]);
     if (group) return { group, label: '戳了戳脸', area: 'mouth', hitAreas: lower };
+    const soft = find([/smile|happy|joy|shy|wink|kiss/i]);
+    if (soft) return { group: soft, label: '戳了戳脸', area: 'mouth', hitAreas: lower };
   }
   if (anyHit([/head/, /头/, /顔/, /face/])) {
     const group = find([/flick.*head|head.*flick|pat/i, /tap/i, /shake/i, /pinch/i]);
     if (group) return { group, label: '摸了摸头', area: 'head', hitAreas: lower };
+    const soft = find([/smile|happy|joy|shy|wink|surprise/i]);
+    if (soft) return { group: soft, label: '摸了摸头', area: 'head', hitAreas: lower };
   }
   if (anyHit([/body/, /身体/, /体/, /chest/, /bust/])) {
     const group = find([/tap.*body|tapbody|body.*tap/i, /tap/i, /shake/i, /pinch/i, /flick/i]);
     if (group) return { group, label: '戳了戳', area: 'body', hitAreas: lower };
+    const soft = find([/smile|happy|joy|wave|bye|greet/i, /surprise/i, /talk/i]);
+    if (soft) return { group: soft, label: '戳了戳', area: 'body', hitAreas: lower };
   }
   const fallback = find([/tap/i, /flick/i, /poke/i, /touch/i, /shake/i, /pinch/i]);
   if (fallback) return { group: fallback, label: '互动了一下', area: 'model', hitAreas: lower };
+  // 没有命中区域、也没有 tap 类动作的模型（很多 moc2 包）：用第一个非待机动作兜底，点击不至于完全没反应
+  const any = reactions[0] || '';
+  if (any) return { group: any, label: '互动了一下', area: 'model', hitAreas: lower };
   return { group: '', label: '点了点模型', area: 'none', hitAreas: lower };
 }
 
@@ -715,6 +733,44 @@ function mimeOf(name) {
 
 function filePath(f) {
   return normalizePath(f.relPath || f.webkitRelativePath || f.name);
+}
+
+// pixi-live2d-display 的文件夹 FileLoader 用 encodeURI(webkitRelativePath) 校验文件，
+// 但 resolveURL 不做同样的编码：路径里出现中文 / 空格等字符时会误报 “File ... doesn't exist”。
+// 交给库之前把这类路径段换成 ASCII 安全名，并同步改写模型 JSON 的相对引用；原始 File 仍用于
+// 表情语义识别与 cdi3 读取。
+function isSafePathSegment(seg) {
+  return /^[A-Za-z0-9._-]+$/.test(String(seg || '')) && seg !== '.' && seg !== '..';
+}
+
+function hashPathSegment(s) {
+  let h = 2166136261 >>> 0;
+  const str = String(s || '');
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(36);
+}
+
+function asciiSafePath(p) {
+  const parts = normalizePath(p).split('/').filter(Boolean);
+  return parts.map((seg, i) => {
+    if (isSafePathSegment(seg)) return seg;
+    const isFile = i === parts.length - 1;
+    const extMatch = isFile ? seg.match(/(\.model3?\.json|\.[A-Za-z0-9]+)$/i) : null;
+    return 'n' + hashPathSegment(seg) + (extMatch ? extMatch[1] : '');
+  }).join('/');
+}
+
+function relativePathFrom(fromDir, target) {
+  const a = fromDir ? fromDir.split('/').filter(Boolean) : [];
+  const b = target.split('/').filter(Boolean);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  const up = a.slice(i).map(() => '..');
+  const rest = b.slice(i);
+  return up.concat(rest).join('/') || b[b.length - 1] || '';
 }
 
 async function patchJson(obj, baseDir, fileMap, urls) {
@@ -1378,11 +1434,15 @@ export class Live2DView {
   _hitAt(x, y) {
     let hit = [];
     try { hit = (this.model && typeof this.model.hitTest === 'function' ? this.model.hitTest(x, y) : []) || []; } catch { hit = []; }
-    try {
-      const bd = this.model.getBounds();
-      const ry = bd.height > 0 ? (y - bd.y) / bd.height : 0.5;
-      if (!hit.some((h) => /head|mouth/i.test(String(h))) && ry < 0.34) hit = ['Head', ...hit];
-    } catch {}
+  try {
+    const bd = this.model.getBounds();
+    const rx = bd.width > 0 ? (x - bd.x) / bd.width : 0.5;
+    const ry = bd.height > 0 ? (y - bd.y) / bd.height : 0.5;
+    const inX = rx >= 0 && rx <= 1;
+    const inY = ry >= 0 && ry <= 1;
+    if (!hit.some((h) => /head|mouth/i.test(String(h))) && inX && ry < 0.34) hit = ['Head', ...hit];
+    else if (!hit.length && inX && inY) hit = ['Body'];
+  } catch {}
     return hit;
   }
 
@@ -1799,11 +1859,12 @@ export async function buildModelFromFiles(files, opts = {}) {
     if (!map.has(wanted)) throw new Error(`没有找到所选模型：${wanted}`);
     modelPath = wanted;
   } else {
-    modelPath = keys.find((k) => /\.model3\.json$/i.test(k));
-    if (!modelPath) modelPath = keys.find((k) => /\.model\.json$/i.test(k));
-    if (!modelPath) throw new Error('文件夹里没有找到 .model3.json 或 .model.json');
+    // 优先 moc3；再找其它模型 JSON（model.json / model3.json / *.model.json / *.model3.json）
+    modelPath = keys.find((k) => modelKindFromPath(k) === 4);
+    if (!modelPath) modelPath = keys.find((k) => isModelJsonPath(k));
+    if (!modelPath) throw new Error('文件夹里没有找到模型 JSON（model3.json / model.json / *.model3.json / *.model.json）');
   }
-  const kind = /\.model3\.json$/i.test(modelPath) ? 4 : 2;
+  const kind = modelKindFromPath(modelPath);
   const baseDir = dirname(modelPath);
   const modelFile = map.get(modelPath);
   let parsed;
@@ -1906,12 +1967,70 @@ export async function buildModelFromFiles(files, opts = {}) {
     }
   }
 
-  // 把选中的模型 JSON 放到最前，确保库的 createSettings 选中的是同一个模型
-  const ordered = [loaderFile, ...list.filter((f) => f !== modelFile)];
+  // 把选中的模型 JSON 放到最前，确保库的 createSettings 选中的是同一个模型。
+  // 路径里含中文 / 空格等非 ASCII 段时，按模型实际引用重建一套 ASCII 安全路径（见上方说明）。
+  let ordered;
+  const neededPaths = collectModelFilePaths(modelPath, parsed);
+  const allNeeded = neededPaths.length ? neededPaths : [modelPath];
+  const needsAsciiRemap = allNeeded.some((p) => p.split('/').some((seg) => !isSafePathSegment(seg)));
+  if (needsAsciiRemap) {
+    const safeMap = new Map();
+    for (const p of allNeeded) safeMap.set(p, asciiSafePath(p));
+    const newModelPath = safeMap.get(modelPath) || asciiSafePath(modelPath);
+    const newBaseDir = dirname(newModelPath);
+    const rewrite = (v) => {
+      const oldRel = resolveModelRef(modelPath, v);
+      const nu = oldRel ? safeMap.get(oldRel) : '';
+      return nu ? relativePathFrom(newBaseDir, nu) : v;
+    };
+    const rewriteStr = (obj, key) => {
+      if (obj && typeof obj[key] === 'string') obj[key] = rewrite(obj[key]);
+    };
+    for (const key of ['Moc', 'moc', 'model', 'Physics', 'physics', 'Pose', 'pose', 'DisplayInfo', 'displayInfo']) rewriteStr(refs, key);
+    for (const key of ['Textures', 'textures']) {
+      if (Array.isArray(refs[key])) refs[key] = refs[key].map((v) => (typeof v === 'string' ? rewrite(v) : v));
+    }
+    for (const key of ['Expressions', 'expressions']) {
+      if (!Array.isArray(refs[key])) continue;
+      for (const e of refs[key]) {
+        if (!e || typeof e !== 'object') continue;
+        rewriteStr(e, 'File');
+        rewriteStr(e, 'file');
+      }
+    }
+    for (const key of ['Motions', 'motions']) {
+      if (!refs[key] || typeof refs[key] !== 'object') continue;
+      for (const group of Object.values(refs[key])) {
+        if (!Array.isArray(group)) continue;
+        for (const m of group) {
+          if (!m || typeof m !== 'object') continue;
+          rewriteStr(m, 'File');
+          rewriteStr(m, 'file');
+          rewriteStr(m, 'Sound');
+          rewriteStr(m, 'sound');
+        }
+      }
+    }
+    const safeLoader = new File([JSON.stringify(parsed)], newModelPath.split('/').pop(), { type: 'application/json' });
+    try { Object.defineProperty(safeLoader, 'webkitRelativePath', { value: newModelPath, configurable: true }); } catch {}
+    ordered = [safeLoader];
+    for (const rel of allNeeded) {
+      if (rel === modelPath) continue;
+      const f = map.get(rel);
+      if (!f) continue;
+      const sp = safeMap.get(rel);
+      if (!sp) continue;
+      const nf = new File([f], sp.split('/').pop(), { type: f.type || 'application/octet-stream' });
+      try { Object.defineProperty(nf, 'webkitRelativePath', { value: sp, configurable: true }); } catch {}
+      ordered.push(nf);
+    }
+  } else {
+    ordered = [loaderFile, ...list.filter((f) => f !== modelFile)];
+  }
   return {
     files: ordered,
     kind,
-    name: modelPath.split('/').pop().replace(/\.model3?\.json$/i, ''),
+    name: modelNameFromPath(modelPath),
     expressions,
     motions,
     expressionHints,
@@ -1925,9 +2044,12 @@ export async function buildModelFromFiles(files, opts = {}) {
 
 // 从 URL 直接加载（用于内置示例 / 自己托管模型）
 export async function buildModelFromUrl(url) {
-  const kind = /\.model3\.json(\?.*)?$/i.test(url) ? 4 : 2;
+  const cleanUrl = String(url || '').split(/[?#]/)[0];
+  const kind = modelKindFromPath(cleanUrl);
   let absUrl = url;
   try { absUrl = new URL(url, location.href).href; } catch {}
+  let urlPath = cleanUrl;
+  try { urlPath = new URL(cleanUrl, location.href).pathname; } catch {}
   let expressions = [];
   let motions = [];
   let name = 'Live2D';
@@ -1940,7 +2062,7 @@ export async function buildModelFromUrl(url) {
     const refs = parsed.FileReferences || parsed;
     expressions = (refs.Expressions || refs.expressions || []).map((e) => e.Name || e.name).filter(Boolean);
     motions = Object.keys(refs.Motions || refs.motions || {});
-    name = url.split('/').pop().replace(/\.model3?\.json(\?.*)?$/i, '');
+    name = modelNameFromPath(urlPath);
     groups = Array.isArray(parsed.Groups) ? parsed.Groups : null;
     if (refs.DisplayInfo) {
       try { displayInfoUrl = new URL(refs.DisplayInfo, absUrl).href; } catch {}

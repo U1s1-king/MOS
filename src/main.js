@@ -2304,7 +2304,7 @@ function renderLive2DLibrary() {
       ? '有已保存的文件夹需要重新授权：点文件夹上的“重新连接”，模型列表就会出现。'
       : (live2dLibrary.roots.length
         ? '点模型即可切换；可以继续添加文件夹，或把文件夹 / 多个模型拖进来。'
-        : '支持 .model3.json（moc3）与 .model.json（moc2）；模型可以放在总文件夹的任意子文件夹里。');
+        : '支持 moc3（model3.json / *.model3.json）与 moc2（model.json / *.model.json）；模型可以放在总文件夹的任意子文件夹里。');
     hintEl.classList.toggle('warn', needsAuth);
   }
   const rescanAllBtn = $('live2dRescanAll');
@@ -2344,8 +2344,8 @@ function renderLive2DLibrary() {
       <span>${hasRoots
     ? (needsAuth
       ? '点上方文件夹的“重新连接”，授权后会自动列出里面的所有模型。'
-      : '换一个包含 .model3.json / .model.json 的总文件夹；模型可以放在子文件夹里。')
-    : '点上方“选择文件夹”，选一个总文件夹（里面可以有多个模型子文件夹）；会自动列出所有 .model3.json / .model.json。也可以把模型文件夹拖进来。'}</span>
+      : '换一个包含 model3.json / model.json（含 *.model3.json / *.model.json）的总文件夹；模型可以放在子文件夹里。')
+    : '点上方“选择文件夹”，选一个总文件夹（里面可以有多个模型子文件夹）；会自动列出所有 model3.json / model.json（含 *.model3.json / *.model.json）。也可以把模型文件夹拖进来。'}</span>
       <span class="l2d-empty-tip">想先看效果：点“示例 moc3 / 示例 moc2”（需要本机 test/assets/live2d 下有官方示例模型）。</span>
     </div>`;
   } else if (!filtered.length) {
@@ -2472,7 +2472,7 @@ async function addLive2DRootHandle(handle) {
   }
   if (!scan.entries.length) {
     const firstErr = scan.errors && scan.errors[0];
-    setLive2DStatus(`“${name}”里没有找到可用的模型（.model3.json / .model.json）${firstErr ? `；${firstErr.path} 解析失败：${firstErr.error}` : ''}。请选择包含模型的总文件夹（模型可以放在子文件夹里）`, 'error');
+    setLive2DStatus(`“${name}”里没有找到可用的模型（model3.json / model.json / *.model3.json / *.model.json）${firstErr ? `；${firstErr.path} 解析失败：${firstErr.error}` : ''}。请选择包含模型的总文件夹（模型可以放在子文件夹里）`, 'error');
     renderLive2DLibrary();
     return null;
   }
@@ -2511,7 +2511,7 @@ async function addLive2DFilesRoot(files) {
   const scan = await lib.scanFileList(files);
   if (!scan.entries.length) {
     const firstErr = scan.errors && scan.errors[0];
-    setLive2DStatus(`没有找到可加载的 Live2D 模型：请确认文件夹里有 .model3.json / .model.json${firstErr ? `（${firstErr.path} 解析失败：${firstErr.error}）` : ''}`, 'error');
+    setLive2DStatus(`没有找到可加载的 Live2D 模型：请确认文件夹里有 model3.json / model.json（含 *.model3.json / *.model.json）${firstErr ? `（${firstErr.path} 解析失败：${firstErr.error}）` : ''}`, 'error');
     return null;
   }
   const root = {
@@ -2575,6 +2575,8 @@ async function loadLive2DEntry(entry, opts = {}) {
       missing = read.missing || [];
       info = await mod.buildModelFromFiles(read.files, { modelPath: entry.modelPath });
     }
+    // 卡片显示名优先（例如裸 model.json 用文件夹名“01”），避免状态栏只显示 model
+    if (entry.name) info.name = entry.name;
     if (seq !== live2dLoadSeq) return null;
     const r = await live2dView.loadModel(info);
     if (seq !== live2dLoadSeq) return null;
@@ -2675,7 +2677,7 @@ async function reconnectLive2DRoot(root) {
   await persistLive2DRoots();
   renderLive2DLibrary();
   if (!root.entries.length) {
-    setLive2DStatus(`“${root.name}”里没有找到可用的模型（.model3.json / .model.json）`, 'error');
+    setLive2DStatus(`“${root.name}”里没有找到可用的模型（model3.json / model.json / *.model3.json / *.model.json）`, 'error');
     return;
   }
   if (live2dLibrary.activeKey && root.entries.some((e) => e.key === live2dLibrary.activeKey)) {
